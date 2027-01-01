@@ -1687,6 +1687,12 @@ fn parse_primary(mut p0: HParser) -> POut {
                 param.sval = target.text;
                 let mut lam: Node = new_node(47, tok.line, tok.col);
                 lam.sval = target.text;
+                // Ascription marker (Python Lambda.ascribe):
+                // the checker binds the parameter at the
+                // written type and checks the operand
+                // strictly, so the value keeps exactly
+                // the ascribed type.
+                lam.label = "ascribe";
                 lam.kids = [param, body];
                 let mut call: Node = new_node(46, tok.line, tok.col);
                 call.kids = [lam, first.n];

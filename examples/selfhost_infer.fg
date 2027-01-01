@@ -1003,7 +1003,72 @@ fn infer_is_generic(t: str) -> bool {
     return find_lt(t) >= 0 && substr(t, len(t) - 1, 1) == ">";
 }
 
+// Structure-preserving C-name fragment for one tuple
+// element (Python tuples._elem_c_name, hosted
+// cg_elem_c_name in selfhost_codegen.fg).
+fn infer_elem_c_name(t: str) -> str {
+    if is_fn_type(t) {
+        return infer_mangle_type(t);
+    }
+    if infer_is_tuple_type(t) {
+        let elems: [str] = tuple_elems(t);
+        let mut parts: [str] = [];
+        let mut i: int = 0;
+        while i < len(elems) {
+            push(parts, infer_elem_c_name(elems[i]));
+            i = i + 1;
+        }
+        return "ForgeTuple_" + join(parts, "_");
+    }
+    if is_array(t) {
+        if is_sized_array(t) {
+            return "Arr_" + infer_elem_c_name("[" + elem_type(t) + "]");
+        }
+        return "Arr_" + infer_elem_c_name(substr(t, 1, len(t) - 2));
+    }
+    if is_readonly(t) {
+        return "RO_" + infer_elem_c_name(readonly_inner(t));
+    }
+    if starts_with(t, "opaque ") {
+        return "Opaque_" + substr(t, 7, len(t) - 7);
+    }
+    if infer_find_str(t, " | ") >= 0 {
+        let members: [str] = union_members(t);
+        let mut parts: [str] = [];
+        let mut i: int = 0;
+        while i < len(members) {
+            push(parts, infer_elem_c_name(members[i]));
+            i = i + 1;
+        }
+        return "Union_" + join(parts, "_");
+    }
+    if infer_is_generic(t) {
+        let base: str = generic_base(t);
+        let args: [str] = generic_args(t);
+        let mut parts: [str] = [];
+        let mut i: int = 0;
+        while i < len(args) {
+            push(parts, infer_elem_c_name(args[i]));
+            i = i + 1;
+        }
+        return base + "_" + join(parts, "_");
+    }
+    return t;
+}
+
 fn infer_mangle_type(t: str) -> str {
+    if starts_with(t, "readonly ") {
+        // A readonly view inside a fn type / generic
+        // arg (fn(readonly [int]) -> readonly [int],
+        // the readonly ascription identity lambda)
+        // shares the inner C layout but needs its own
+        // typedef name: the raw spelling is not a C
+        // identifier (Python mangle_type).
+        return "Readonly_" + infer_mangle_type(substr(t, 9, len(t) - 9));
+    }
+    if starts_with(t, "mut ") {
+        return "Mut_" + infer_mangle_type(substr(t, 4, len(t) - 4));
+    }
     if is_fn_type(t) {
         // A fn type mangles to its typedef name (Top-500 #103):
         // fn(int, str) -> bool -> ForgeFn_int_str_bool; empty
@@ -1045,16 +1110,22 @@ fn infer_mangle_type(t: str) -> str {
         return out;
     }
     if len(t) >= 2 && substr(t, 0, 1) == "[" && substr(t, len(t) - 1, 1) == "]" {
+        if is_sized_array(t) {
+            return "Array" + qasida_itoa(sized_len(t)) + "_" + infer_mangle_type(sized_elem_type(t));
+        }
         return "Array_" + infer_mangle_type(substr(t, 1, len(t) - 2));
     }
     if is_tuple(t) {
         // Syntax-sugar batch: tuple inside a fn type mangles
-        // to its C struct name, like Python's mangle_type.
+        // to its C struct name, like Python's mangle_type:
+        // elements use the tuple-element fragment
+        // (tuples._elem_c_name / cg_elem_c_name), so an
+        // array element is Arr_int, not Array_int.
         let elems: [str] = tuple_elems(t);
         let mut parts: [str] = [];
         let mut i: int = 0;
         while i < len(elems) {
-            push(parts, infer_mangle_type(elems[i]));
+            push(parts, infer_elem_c_name(elems[i]));
             i = i + 1;
         }
         return "ForgeTuple_" + join(parts, "_");
@@ -1525,9 +1596,16 @@ fn infer_build_tables(mut h0: HInfer, mut prog: Node) -> HInfer {
 
 // Set a literal's type from context, filling holes in nested
 // empty literals. Only ArrayLit / TupleLit nodes recurse.
-fn infer_fill_lit(mut h0: HInfer, mut e: Node, expected: str) -> HInfer {
+fn infer_fill_lit(mut h0: HInfer, mut e: Node, expected0: str) -> HInfer {
     let mut h: HInfer = h0;
-    h = infer_set(h, e, expected);
+    h = infer_set(h, e, expected0);
+    // A readonly array/tuple context fills the same
+    // holes as the plain spelling (`([]: readonly
+    // [int])`); the node keeps the readonly type.
+    let mut expected: str = expected0;
+    if starts_with(expected, "readonly ") {
+        expected = substr(expected, 9, len(expected) - 9);
+    }
     if e.kind == 29 && len(e.kids) > 0 {
         if len(expected) >= 2 && substr(expected, 0, 1) == "[" && substr(expected, len(expected) - 1, 1) == "]" {
             let elem: str = elem_type(expected);
@@ -1594,7 +1672,7 @@ fn infer_walk_block(mut h0: HInfer, mut blk: Node) -> HInfer {
 // and the param type is an array or tuple type.
 fn infer_walk_arg(mut h0: HInfer, mut arg: Node, pt0: str) -> HInfer {
     let pt: str = infer_strip_mut(pt0);
-    if (arg.kind == 29 || arg.kind == 30) && (starts_with(pt, "[") || infer_is_tuple_type(pt)) {
+    if (arg.kind == 29 || arg.kind == 30) && (starts_with(pt, "[") || starts_with(pt, "readonly [") || starts_with(pt, "readonly (") || infer_is_tuple_type(pt)) {
         return infer_fill_lit(h0, arg, pt);
     }
     if arg.kind == 34 {
@@ -1873,12 +1951,12 @@ fn infer_walk_stmt(mut h0: HInfer, mut st: Node) -> HInfer {
             return h;
         }
         let e: Node = st.kids[0];
-        if e.kind == 29 && starts_with(h.current_ret, "[") {
+        if e.kind == 29 && (starts_with(h.current_ret, "[") || starts_with(h.current_ret, "readonly [")) {
             let cret0: str = h.current_ret;
             return infer_fill_lit(h, e, cret0);
         }
         if e.kind == 30 {
-            if infer_is_tuple_type(h.current_ret) {
+            if infer_is_tuple_type(h.current_ret) || starts_with(h.current_ret, "readonly (") {
                 let cret1: str = h.current_ret;
                 return infer_fill_lit(h, e, cret1);
             }

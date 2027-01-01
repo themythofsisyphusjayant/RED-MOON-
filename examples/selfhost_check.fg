@@ -1484,6 +1484,76 @@ fn fn_row_accepts(got: str, want: str) -> bool {
     return fn_csv_subset(got_fails, want_fails);
 }
 
+// Union of two row csvs, first-seen order, "" when both
+// are empty.
+fn fn_csv_union(a_csv: str, b_csv: str) -> str {
+    let mut out: str = a_csv;
+    if b_csv != "" {
+        let parts: [str] = split(b_csv, ",");
+        let mut i: int = 0;
+        while i < len(parts) {
+            if !fn_csv_subset(parts[i], out) {
+                if out != "" {
+                    out = out + ",";
+                }
+                out = out + parts[i];
+            }
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+// Least fn type both a and b fit, or "" (Python
+// fntypes.join_fn_type): same base signature, needs
+// union, capabilities/fails union when both sides
+// declare the row, else the plain spelling (TOP).
+// Array-literal element unification uses this so a
+// mixed literal [bare_fn, pure_fn] has the plain
+// element type both fit, in either order.
+fn fn_join_type(a: str, b: str) -> str {
+    if !is_fn_type(a) || !is_fn_type(b) {
+        return "";
+    }
+    if fn_strip_row(a) != fn_strip_row(b) {
+        return "";
+    }
+    let needs: str = fn_csv_union(fn_row_needs_csv(a), fn_row_needs_csv(b));
+    let a_caps: str = fn_row_caps_csv(a);
+    let b_caps: str = fn_row_caps_csv(b);
+    let mut caps: str = "!";
+    if a_caps != "!" && a_caps != "*" && b_caps != "!" && b_caps != "*" {
+        caps = fn_csv_union(a_caps, b_caps);
+    }
+    let a_fails: str = fn_row_fails_csv(a);
+    let b_fails: str = fn_row_fails_csv(b);
+    let mut fails: str = "!";
+    if a_fails != "*" && b_fails != "*" {
+        fails = fn_csv_union(a_fails, b_fails);
+    }
+    return fn_strip_row(a) + fn_row_suffix(needs, fails, caps);
+}
+
+// Least element type both array-literal elements fit,
+// or "" (Python Checker._join_elem_types): fn-row
+// join, recursing into nested arrays.
+fn join_elem_types(a: str, b: str) -> str {
+    if a == b {
+        return a;
+    }
+    let joined: str = fn_join_type(a, b);
+    if joined != "" {
+        return joined;
+    }
+    if is_array(a) && is_array(b) && !is_sized_array(a) && !is_sized_array(b) {
+        let inner: str = join_elem_types(substr(a, 1, len(a) - 2), substr(b, 1, len(b) - 2));
+        if inner != "" {
+            return "[" + inner + "]";
+        }
+    }
+    return "";
+}
+
 // Lambda label segments: "infer;needs:<csv>;fails:<csv>".
 fn lam_label_seg(label: str, seg: str) -> str {
     // Csv of the seg segment, or "!" when absent.
@@ -1690,7 +1760,78 @@ fn accepts_param(c: HChecker, got: str, want: str) -> bool {
     if readonly_param_compatible(c, got, want) {
         return true;
     }
-    return accepts(c, got, want);
+    if accepts(c, got, want) {
+        return true;
+    }
+    return param_container_compatible(c, got, want);
+}
+
+// Fn-row subtyping inside a container parameter (Python
+// Checker._param_container_compatible): an array-of-fn
+// parameter ([fn() -> int], structured.fg sc_scope_sum)
+// accepts element by element what a direct fn parameter
+// accepts -- a bare function (top row) and a
+// capabilities-none function (empty row) both fit the
+// plain element type. Parameter-only: the callee binds
+// the container readonly (deep), so no element can be
+// written back through the wider spelling, while
+// accepts() (let/return/field) stays exact for
+// containers because index assignment aliases the
+// caller's buffer. A mut parameter never reaches here.
+fn param_container_compatible(c: HChecker, got: str, want: str) -> bool {
+    if is_readonly(want) {
+        return accepts_param(c, got, readonly_inner(want));
+    }
+    if is_readonly(got) {
+        return accepts_param(c, readonly_inner(got), want);
+    }
+    if is_array(got) && is_array(want) {
+        let g_sized: bool = is_sized_array(got);
+        let w_sized: bool = is_sized_array(want);
+        if g_sized || w_sized {
+            if !g_sized || !w_sized || sized_len(got) != sized_len(want) {
+                return false;
+            }
+            return accepts_param(c, sized_elem_type(got), sized_elem_type(want));
+        }
+        return accepts_param(c, substr(got, 1, len(got) - 2), substr(want, 1, len(want) - 2));
+    }
+    if is_tuple(got) && is_tuple(want) {
+        let ve: [str] = tuple_elems(got);
+        let ee: [str] = tuple_elems(want);
+        if len(ve) != len(ee) {
+            return false;
+        }
+        let mut i: int = 0;
+        while i < len(ve) {
+            if !accepts_param(c, ve[i], ee[i]) {
+                return false;
+            }
+            i = i + 1;
+        }
+        return true;
+    }
+    let va: [str] = generic_args(got);
+    let ea: [str] = generic_args(want);
+    if len(va) > 0 && len(va) == len(ea) && generic_base(got) == generic_base(want) {
+        let mut j: int = 0;
+        while j < len(va) {
+            if !accepts_param(c, va[j], ea[j]) {
+                return false;
+            }
+            j = j + 1;
+        }
+        return true;
+    }
+    return false;
+}
+
+// Element type of a sized array spelling "[T; N]"
+// (Python sizedarrays.sized_elem).
+fn sized_elem_type(t: str) -> str {
+    let inner: str = substr(t, 1, len(t) - 2);
+    let semi: int = find_top(inner, ";");
+    return trim_spaces(substr(inner, 0, semi));
 }
 
 // Value type matches expected where empty literals leave holes:
@@ -6219,6 +6360,12 @@ fn check_expr_inner(mut c0: HChecker, mut n: Node) -> COut {
                 i = i + 1;
                 continue;
             }
+            let joined: str = join_elem_types(t0, e.typ);
+            if joined != "" {
+                t0 = joined;
+                i = i + 1;
+                continue;
+            }
             fail_at(n.kids[i].line, n.kids[i].col, "array literal elements must all have the same type");
         }
         return COut { c: c, typ: "[" + t0 + "]" };
@@ -6942,7 +7089,16 @@ fn check_indirect_args(mut c0: HChecker, mut n: Node, fn_type: str, what: str, f
             }
         }
         a.typ = fill_placeholder(a.typ, params[j]);
-        if !accepts_param(c, a.typ, params[j]) && !sized_literal_ok(c, kid, params[j]) && !literal_fits_fixed(kid, params[j]) {
+        // Ascription operand: strict accepts(), not
+        // accepts_param -- a readonly view ascribed to
+        // the mutable type would launder back to
+        // mutable through the identity lambda's plain
+        // binding (Python _check_indirect_args).
+        let mut arg_ok: bool = accepts_param(c, a.typ, params[j]);
+        if first == 1 && n.kids[0].kind == 47 && n.kids[0].label == "ascribe" {
+            arg_ok = accepts(c, a.typ, params[j]);
+        }
+        if !arg_ok && !sized_literal_ok(c, kid, params[j]) && !literal_fits_fixed(kid, params[j]) {
             let fit_msg: str = literal_fit_msg(kid, params[j]);
             if fit_msg != "" {
                 fail_at(n.line, n.col, fit_msg);
@@ -9474,7 +9630,10 @@ fn check_stmt_builtin(mut c0: HChecker, mut n: Node) -> HChecker {
                 vt = "[" + v.typ + "]";
             }
         }
-        if v.typ != elem_type(vt) {
+        if v.typ != elem_type(vt) && !accepts(c, v.typ, elem_type(vt)) {
+            // Element write: a fn value whose row fits
+            // the declared element type may be pushed
+            // (Python _check_builtin_push).
             fail_at(n.line, n.col, "push() value must be " + elem_type(vt) + ", got " + v.typ);
         }
         return c;
@@ -9822,7 +9981,10 @@ fn check_stmt(mut c0: HChecker, mut n: Node) -> HChecker {
                 et = val.typ;
             }
         }
-        if val.typ != et {
+        if val.typ != et && !accepts(c, val.typ, et) {
+            // Element write, like push(): fn-row
+            // subtyping into the declared element type
+            // is sound (Python _check_index_assign).
             fail_at(n.line, n.col, "cannot assign " + val.typ + " to element of type " + et + cast_hint(val.typ, et));
         }
         return c;
@@ -10756,7 +10918,19 @@ fn check_lambda(mut c0: HChecker, mut n: Node) -> COut {
     c = lam_push(c, mark);
     let mut pi: int = 0;
     while pi < len(pnames) {
-        c = env_declare(c, pnames[pi], param_binding_type(c, params[pi], false));
+        if n.label == "ascribe" {
+            // Ascription identity lambda: bind at the
+            // written type, not the readonly view a
+            // plain heap parameter binds, so returning
+            // it yields exactly the ascribed type. The
+            // operand is checked strictly at the call
+            // site (check_indirect_args), so a readonly
+            // operand cannot launder into a mutable
+            // ascription (Python check_lambda).
+            c = env_declare(c, pnames[pi], params[pi]);
+        } else {
+            c = env_declare(c, pnames[pi], param_binding_type(c, params[pi], false));
+        }
         pi = pi + 1;
     }
     if infer_ret {
@@ -11998,7 +12172,12 @@ fn hc_valid_type_row(c: HChecker, t: str, tparams: [str], allow_row: bool) -> bo
             return false;
         }
         let row_fails: str = fn_row_fails_csv(t);
-        if row_fails != "*" {
+        // An explicit fails {} is the empty set and fits
+        // any return type (a pure capabilities-none
+        // fails {} value carries exactly that row), so
+        // only a non-empty row needs a Result return
+        // with real variants (Python _valid_fn_type).
+        if row_fails != "*" && row_fails != "" {
             let err_t: str = es_result_err(ret);
             if err_t == "" {
                 return false;

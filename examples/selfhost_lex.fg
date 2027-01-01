@@ -56,7 +56,17 @@ fn fail_at(line: int, col: int, msg: str) {
     if line == 0 {
         fail_compile(msg);
     }
-    fail_compile(qasida_itoa(line) + ":" + qasida_itoa(col) + ": " + msg);
+    // Generated desugar nodes carry unique negative
+    // columns (-(col * 10000 + seq), repos_node) as
+    // infer-pass keys; report the operator's real
+    // column, never the internal key (Python
+    // ForgeError normalises the same way, so the two
+    // compilers' diagnostics agree).
+    let mut shown_col: int = col;
+    if shown_col < 0 {
+        shown_col = (0 - shown_col) / 10000;
+    }
+    fail_compile(qasida_itoa(line) + ":" + qasida_itoa(shown_col) + ": " + msg);
 }
 
 fn is_digit(ch: str) -> bool {

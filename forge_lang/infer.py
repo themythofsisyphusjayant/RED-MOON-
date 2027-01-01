@@ -89,6 +89,16 @@ class Infer:
             self.walk_stmt(stmt)
         self.scopes.pop()
 
+    @staticmethod
+    def _lit_context(pt):
+        # A literal argument fills from a readonly array/
+        # tuple parameter type too (`([]: readonly
+        # [int])` desugars to an identity lambda whose
+        # parameter is the readonly spelling; without
+        # this the empty literal keeps its [?] hole and
+        # codegen rejects it).
+        return pt.startswith(("[", "readonly [", "readonly ("))
+
     def fill_lit(self, expr, expected):
         """Set a literal's type from context, filling holes in
         nested empty literals (fix track: nested empty array
@@ -102,6 +112,7 @@ class Infer:
         normalizes sized types to the shared heap layout."""
         self.set(expr, expected)
         if isinstance(expr, A.ArrayLit) and expr.elems:
+            expected = expected.removeprefix("readonly ")
             if expected.startswith("[") and expected.endswith("]"):
                 from .sizedarrays import is_sized_array, sized_elem
                 elem = (sized_elem(expected) if is_sized_array(expected)
@@ -116,6 +127,7 @@ class Infer:
                 self.walk_expr(e)
         elif isinstance(expr, A.TupleLit) and expr.elems:
             from .tuples import is_tuple_type, tuple_elems
+            expected = expected.removeprefix("readonly ")
             if is_tuple_type(expected):
                 elems = tuple_elems(expected)
                 if len(elems) == len(expr.elems):
@@ -240,11 +252,11 @@ class Infer:
             self.scopes.pop()
         elif isinstance(stmt, A.Return):
             if stmt.expr is not None:
-                if isinstance(stmt.expr, A.ArrayLit) and self.current_ret.startswith("["):
+                if isinstance(stmt.expr, A.ArrayLit) and self._lit_context(self.current_ret):
                     self.fill_lit(stmt.expr, self.current_ret)
                 elif isinstance(stmt.expr, A.TupleLit):
                     from .tuples import is_tuple_type
-                    if is_tuple_type(self.current_ret):
+                    if is_tuple_type(self.current_ret) or self.current_ret.startswith("readonly ("):
                         self.fill_lit(stmt.expr, self.current_ret)
                     else:
                         self.walk_expr(stmt.expr)
@@ -447,7 +459,7 @@ class Infer:
                 params, ret = sigs[expr.method]
                 for arg, (_pn, pt) in zip(expr.args, params, strict=False):
                     from .tuples import is_tuple_type as _is_tup
-                    if isinstance(arg, (A.ArrayLit, A.TupleLit)) and (pt.startswith("[") or _is_tup(pt)):
+                    if isinstance(arg, (A.ArrayLit, A.TupleLit)) and (self._lit_context(pt) or _is_tup(pt)):
                         self.fill_lit(arg, pt)
                     else:
                         self.walk_expr(arg)
@@ -464,7 +476,7 @@ class Infer:
         if fn:
             for arg, (_pn, pt) in zip(expr.args, fn.params[1:], strict=False):
                 from .tuples import is_tuple_type as _is_tup
-                if isinstance(arg, (A.ArrayLit, A.TupleLit)) and (pt.startswith("[") or _is_tup(pt)):
+                if isinstance(arg, (A.ArrayLit, A.TupleLit)) and (self._lit_context(pt) or _is_tup(pt)):
                     self.fill_lit(arg, pt)
                 else:
                     self.walk_expr(arg)
@@ -484,7 +496,7 @@ class Infer:
         if parts is not None:
             params, ret = parts
             for arg, pt in zip(expr.args, params, strict=False):
-                if isinstance(arg, (A.ArrayLit, A.TupleLit)) and (pt.startswith("[") or _is_tup(pt)):
+                if isinstance(arg, (A.ArrayLit, A.TupleLit)) and (self._lit_context(pt) or _is_tup(pt)):
                     self.fill_lit(arg, pt)
                 else:
                     self.walk_expr(arg)
@@ -565,7 +577,7 @@ class Infer:
     def _walk_call_args_typed(self, args, params, variadic=-1):
         from .tuples import is_tuple_type as _is_tup
         for arg, pt in self._call_arg_pairs(args, params, variadic):
-            if pt is not None and isinstance(arg, (A.ArrayLit, A.TupleLit)) and (pt.startswith("[") or _is_tup(pt)):
+            if pt is not None and isinstance(arg, (A.ArrayLit, A.TupleLit)) and (self._lit_context(pt) or _is_tup(pt)):
                 self.fill_lit(arg, pt)
             else:
                 self.walk_expr(arg)

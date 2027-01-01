@@ -62,6 +62,11 @@ fn sc_det_timeout(task: DetTask, deadline_ms: int) -> [int] {
     return [1, deadline_ms, 0];
 }
 
+// The [fn() -> int] parameter accepts bare functions
+// (top effect row) and capabilities-none functions
+// alike: fn-row subtyping applies element by element
+// at the parameter boundary, where the callee binds
+// the array readonly (batch 29).
 fn sc_scope_run_all(tasks: [fn() -> int]) -> [int] {
     let mut results: [int] = [];
     let mut i: int = 0;

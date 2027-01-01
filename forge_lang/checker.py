@@ -46,6 +46,7 @@ from .fntypes import (
     fn_row,
     fn_type_string,
     is_fn_type,
+    join_fn_type,
     lambda_cap_row,
     row_accepts,
     strip_row,
@@ -467,9 +468,15 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             return False
         if any(k not in SERVICE_KINDS for k in needs):
             return False
-        if fails is not None and fails != ["*"]:
-            # A fails row needs a Result<T, E> return
-            # with E an enum and every variant real.
+        if fails and fails != ["*"]:
+            # A non-empty fails row needs a Result<T, E>
+            # return with E an enum and every variant
+            # real. An explicit `fails {}` is the empty
+            # set: it fits any return type (a pure
+            # `fn() -> int capabilities none fails {}`
+            # value carries exactly that row), so the
+            # row-spelled type must be a value type too,
+            # in a container as well as directly.
             rp = self._es_result_parts(ret)
             if rp is None:
                 return False
@@ -2061,7 +2068,62 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             return value == mut_inner(expected)
         if self._readonly_param_compatible(value, expected):
             return True
-        return self.accepts(value, expected, expr)
+        if self.accepts(value, expected, expr):
+            return True
+        return self._param_container_compatible(value, expected)
+
+    def _param_container_compatible(self, value, expected):
+        """Fn-row subtyping inside a container parameter.
+
+        A direct fn parameter accepts a value whose row
+        fits (row_accepts, via accepts()); an array-of-fn
+        parameter (`[fn() -> int]`, structured.fg
+        sc_scope_sum) must accept the same values element
+        by element -- a bare function carries the top row
+        `capabilities { * } fails { * }` and a
+        `capabilities none fails {}` function carries the
+        empty row, and both fit the plain element type.
+        This is parameter-only: the callee binds the
+        container readonly (deep), so no element can be
+        written back through the wider spelling, while
+        accepts() (let/return/field) stays exact for
+        containers because index assignment aliases the
+        caller's buffer and element subtyping there
+        would launder a wider-row function into a
+        narrower-row array. A mut parameter never
+        reaches here (exact match above)."""
+        if not isinstance(value, str) or not isinstance(expected, str):
+            return False
+        if is_readonly(expected):
+            return self.accepts_param(value, readonly_inner(expected))
+        if is_readonly(value):
+            return self.accepts_param(readonly_inner(value), expected)
+        if (value.startswith("[") and value.endswith("]")
+                and expected.startswith("[")
+                and expected.endswith("]")):
+            v_sized = is_sized_array(value)
+            e_sized = is_sized_array(expected)
+            if v_sized or e_sized:
+                if not (v_sized and e_sized
+                        and sized_len(value) == sized_len(expected)):
+                    return False
+                from .sizedarrays import sized_elem
+                return self.accepts_param(sized_elem(value),
+                                          sized_elem(expected))
+            return self.accepts_param(value[1:-1], expected[1:-1])
+        if is_tuple_type(value) and is_tuple_type(expected):
+            ve, ee = tuple_elems(value), tuple_elems(expected)
+            return (len(ve) == len(ee)
+                    and all(self.accepts_param(v, e)
+                            for v, e in zip(ve, ee, strict=True)))
+        vg = parse_generic(value)
+        eg = parse_generic(expected)
+        if vg is not None and eg is not None:
+            return (vg[0] == eg[0] and len(vg[1]) == len(eg[1])
+                    and all(self.accepts_param(v, e)
+                            for v, e in zip(vg[1], eg[1],
+                                            strict=True)))
+        return False
 
     def _readonly_param_compatible(self, value, expected):
         """A readonly view (or a tuple carrying readonly
@@ -5499,9 +5561,31 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             if matches_up_to_unknown(t0, te):
                 t0 = te
                 continue
+            joined = self._join_elem_types(t0, te)
+            if joined is not None:
+                t0 = joined
+                continue
             raise ForgeError("array literal elements must all have the same type",
                              e.line, e.col)
         return f"[{t0}]"
+
+    def _join_elem_types(self, a, b):
+        """Least element type both array-literal elements
+        fit, or None: fn-row join, recursing into nested
+        arrays so `[[bare_fn], [pure_fn]]` unifies too."""
+        if a == b:
+            return a
+        joined = join_fn_type(a, b)
+        if joined is not None:
+            return joined
+        if (a.startswith("[") and a.endswith("]")
+                and b.startswith("[") and b.endswith("]")
+                and not is_sized_array(a)
+                and not is_sized_array(b)):
+            inner = self._join_elem_types(a[1:-1], b[1:-1])
+            if inner is not None:
+                return f"[{inner}]"
+        return None
 
 
     def _check_expr_tuple_lit(self, expr):
@@ -6019,7 +6103,22 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             frame = {"boundary": len(self.scopes), "captures": {}}
             self._lambda_frames.append(frame)
             try:
-                self.scopes.append(self._param_scope(expr.params))
+                if getattr(expr, "ascribe", False):
+                    # Ascription identity lambda: bind the
+                    # parameter at the written type, not
+                    # the readonly view a plain heap
+                    # parameter binds, so returning it
+                    # yields exactly the ascribed type
+                    # (`([1, 2, 3]: [int])`). The operand
+                    # is checked strictly at the call
+                    # site (_check_indirect_args), so a
+                    # readonly operand cannot launder
+                    # into a mutable ascription.
+                    self.scopes.append(
+                        {n: (t, False) for n, t in expr.params})
+                else:
+                    self.scopes.append(
+                        self._param_scope(expr.params))
                 try:
                     self.check_block(expr.body)
                 finally:
@@ -6100,8 +6199,19 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                     arg.concrete_type = filled
                 t = filled
             if t != pt:
+                # Ascription operand: strict accepts(),
+                # not accepts_param -- a readonly view
+                # ascribed to the mutable type would
+                # launder back to mutable through the
+                # identity lambda's plain binding.
+                callee = getattr(call, "callee", None)
+                ascribe = (isinstance(callee, A.Lambda)
+                           and getattr(callee, "ascribe",
+                                       False))
+                arg_ok = (self.accepts(t, pt, arg) if ascribe
+                          else self.accepts_param(t, pt, arg))
                 if not (isinstance(arg, A.ArrayLit) and not arg.elems and pt.startswith("[") and not (is_sized_array(pt) and sized_len(pt) > 0)) \
-                        and not self.accepts_param(t, pt, arg) \
+                        and not arg_ok \
                         and not self._sized_literal_ok(arg, pt):
                     raise ForgeError(self._literal_fit_msg(arg, pt)
                                      or f"argument {i} of {what} must be {pt}, got {t}"

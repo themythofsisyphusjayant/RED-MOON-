@@ -2950,7 +2950,7 @@ class Parser:
                     A.Block([A.Return(
                         A.Var(param, tok.line, tok.col),
                         tok.line, tok.col)]),
-                    tok.line, tok.col)
+                    tok.line, tok.col, ascribe=True)
                 return self._repos(
                     A.IndirectCall(lam, [first],
                                    tok.line, tok.col),

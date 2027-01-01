@@ -364,7 +364,9 @@ class CheckerStmtMixin:
             # Storing a concrete element through an unresolved
             # array resolves it to an array of that element type.
             et = vt2
-        if vt2 != et:
+        if vt2 != et and not self.accepts(vt2, et, stmt.expr):
+            # Element write, like push(): fn-row subtyping
+            # into the declared element type is sound.
             raise ForgeError(f"cannot assign {vt2} to element of type {et}"
                              f"{cast_hint(vt2, et)}",
                              stmt.line, stmt.col)
@@ -1009,7 +1011,13 @@ class CheckerStmtMixin:
             # Pushing a concrete value into an unresolved array
             # resolves it to an array of the value's type.
             et = vt2
-        if vt2 != et:
+        if vt2 != et and not self.accepts(vt2, et, call.args[1]):
+            # Element write: a fn value whose row fits the
+            # declared element type may be pushed (a bare
+            # function carries the top row and fits a plain
+            # [fn() -> int] element); reading it back gives
+            # exactly the element type, so this is sound
+            # where container subtyping in accepts() is not.
             raise ForgeError(f"push() value must be {et}, got {vt2}", call.line, call.col)
 
 

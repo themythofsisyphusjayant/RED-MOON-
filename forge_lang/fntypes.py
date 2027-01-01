@@ -235,6 +235,40 @@ def row_accepts(value_t, expected_t):
     return set(v_fails) <= set(e_fails)
 
 
+def join_fn_type(a, b):
+    """Least fn type both a and b fit, or None.
+
+    Same base signature (row stripped); needs union,
+    capabilities/fails union when both sides declare
+    the row, else the plain spelling (TOP: no clause).
+    Array-literal element unification uses this so a
+    mixed literal `[bare_fn, pure_fn]` -- top row and
+    empty row -- has the plain element type both fit,
+    instead of rejecting on element order."""
+    if not (is_fn_type(a) and is_fn_type(b)):
+        return None
+    if strip_row(a) != strip_row(b):
+        return None
+    a_needs, a_fails = fn_row(a)
+    b_needs, b_fails = fn_row(b)
+    needs = [k for k in SERVICE_KINDS
+             if k in a_needs or k in b_needs]
+    a_caps, b_caps = fn_cap_row(a), fn_cap_row(b)
+    if a_caps is None or b_caps is None \
+            or "*" in a_caps or "*" in b_caps:
+        caps = None
+    else:
+        caps = [k for k in CAPABILITY_KINDS
+                if k in a_caps or k in b_caps]
+    if a_fails is None or b_fails is None \
+            or "*" in a_fails or "*" in b_fails:
+        fails = None
+    else:
+        fails = list(a_fails) + [v for v in b_fails
+                                 if v not in a_fails]
+    return strip_row(a) + row_suffix(needs, fails, caps)
+
+
 def _split_top_level_commas(s):
     """Split s on top-level commas, tracking (), [], <> depth.
 

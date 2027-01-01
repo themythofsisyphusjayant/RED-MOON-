@@ -660,6 +660,17 @@ class Lambda:
     # void rules. The hosted parser marks the same node with
     # label "infer".
     ret_omitted: bool = False
+    # Type ascription (Top-500 #495): True only for the
+    # identity lambda `(expr: Type)` desugars to. The
+    # checker binds its parameter at the written type
+    # (not the readonly view a plain heap parameter
+    # binds) and checks the operand with strict
+    # accepts(), so ascription is a checked annotation
+    # whose value keeps exactly the written type --
+    # never a readonly-to-mutable laundering route.
+    # The hosted parser marks the same node with
+    # label "ascribe".
+    ascribe: bool = False
 
 
 @dataclass

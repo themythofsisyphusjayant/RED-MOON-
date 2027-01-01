@@ -1,0 +1,454 @@
+// Top-500 syntax sugar batch (all-A): #481 pipe, #482
+// optional chaining, #483 coalescing, #484 destructuring,
+// #485 spread, #487 implicit returns, #488 block expressions,
+// #489 semicolon-optional, #493 multi-line chains, #495 type
+// ascription.
+//
+// Design: parser desugaring in both parsers (Python and the
+// self-hosted examples/selfhost_parse.fg), so both compilers
+// inherit identical semantics and emit byte-identical C.
+// New operators are token pairs (|>, ?., ??, ...) so the lexer
+// is unchanged. Desugars that need a value of unknown type
+// (coalesce, optional chain, block expression, array spread)
+// become immediately-invoked lambdas, which required one
+// enabling checker feature: a lambda with omitted `-> R`
+// infers its return type from its return statements (all must
+// agree; explicit `-> void` keeps the old rules).
+//
+// Named v1 limits (ambiguity is an error, never a guess):
+// - pipe target must be a function/call/method; pipe binds
+//   looser than binary operators.
+// - optional chaining is field access only (no ?.method()),
+//   needs the Option struct in scope (import "option.fg";),
+//   does not flatten a nested Option field.
+// - coalescing default is lazy; (opt?)?? d needs parentheses.
+// - destructuring is flat tuple patterns only; `_` discards.
+// - spread call form is only the sole variadic-pack argument
+//   in last position; mixing pack elements with a spread,
+//   spread into fixed/builtin/method/indirect/overloaded
+//   calls are named errors.
+// - implicit return is a straight-line tail expression only.
+// - block expressions capture by value; assigning an outer
+//   variable inside one is the existing capture error;
+//   return/break/continue cannot cross the block boundary.
+// - semicolons are optional only for statements, only before
+//   `}` or at a line break; declarations still need them.
+// - ascription (expr: Type) is a checked annotation, not a
+//   cast; the value is copied like a function argument.
+// - fmt expands most sugar to its desugared form (idempotent).
+//
+// Also covers the enabling fix: a lambda returning a
+// struct/Option/tuple previously emitted its closure typedef
+// before the composite type definition and the C compiler
+// rejected the program; fn typedefs now split early/deferred.
+//
+// QASIDA_COMPILER is scrubbed in run() so a "hosted" run
+// really uses the hosted driver.
+//
+// Exits 0 only if every check passes. Prints one PASS/FAIL
+// line per check.
+//
+// Converted from tests/test_top500_syntax.py (546 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_top500_syntax.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_top500_syntax() -> bool {
+    return mt_run_bespoke29(
+        "top500_syntax", 1,
+        "fn twice(n: int) -> int { return n * 2; }\n"
+        + "fn add(n: int, m: int) -> int { return n + m; }\n"
+        + "struct Point { x: int, y: int }\n"
+        + "impl Point {\n"
+        + "    fn scaled(self, k: int) -> Point {\n"
+        + "        return Point { x: self.x * k, y: self.y * k };\n"
+        + "    }\n"
+        + "    fn sum(self) -> int { return self.x + self.y; }\n"
+        + "}\n"
+        + "fn main() {\n"
+        + "    println(3 |> twice |> twice);\n"
+        + "    println(10 |> add(5));\n"
+        + "    let p = Point { x: 2, y: 3 };\n"
+        + "    println((3 |> p.scaled).sum());\n"
+        + "    let f = twice;\n"
+        + "    println(4 |> f);\n"
+        + "    println(1 + 2 |> twice);\n"
+        + "    let chained = 5\n"
+        + "        |> twice\n"
+        + "        |> twice;\n"
+        + "    println(chained);\n"
+        + "}\n",
+        "12\n"
+        + "15\n"
+        + "15\n"
+        + "8\n"
+        + "6\n"
+        + "20\n",
+        [
+            "pipe",
+            "option",
+            "destructure",
+            "spread",
+            "implicit",
+            "block",
+            "semi-chain",
+            "ascribe",
+            "lambda-infer"
+        ],
+        [
+            "fn twice(n: int) -> int { return n * 2; }\n"
+            + "fn add(n: int, m: int) -> int { return n + m; }\n"
+            + "struct Point { x: int, y: int }\n"
+            + "impl Point {\n"
+            + "    fn scaled(self, k: int) -> Point {\n"
+            + "        return Point { x: self.x * k, y: self.y * k };\n"
+            + "    }\n"
+            + "    fn sum(self) -> int { return self.x + self.y; }\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "    println(3 |> twice |> twice);\n"
+            + "    println(10 |> add(5));\n"
+            + "    let p = Point { x: 2, y: 3 };\n"
+            + "    println((3 |> p.scaled).sum());\n"
+            + "    let f = twice;\n"
+            + "    println(4 |> f);\n"
+            + "    println(1 + 2 |> twice);\n"
+            + "    let chained = 5\n"
+            + "        |> twice\n"
+            + "        |> twice;\n"
+            + "    println(chained);\n"
+            + "}\n",
+            "import \"option.fg\";\n"
+            + "struct Inner { v: int, tag: str }\n"
+            + "struct Outer { inner: Inner }\n"
+            + "fn side() -> int {\n"
+            + "    println(\"side\");\n"
+            + "    return 99;\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "    let some_o: Option<Outer> =\n"
+            + "        opt_some(Outer { inner: Inner { v: 7, tag: \"hi\" } });\n"
+            + "    let no_o: Option<Outer> =\n"
+            + "        Option { present: false,\n"
+            + "                 value: Outer { inner: Inner { v: 0, tag: \"\" } } };\n"
+            + "    println((some_o?.inner?.v) ?? 0 - 1);\n"
+            + "    println((no_o?.inner?.v) ?? 0 - 1);\n"
+            + "    println(((some_o?.inner) ?? Inner { v: 0, tag: \"none\" }).v);\n"
+            + "    let oi: Option<int> = opt_some(5);\n"
+            + "    let ni: Option<int> = Option { present: false, value: 0 };\n"
+            + "    println(oi ?? side());\n"
+            + "    println(ni ?? side());\n"
+            + "    println(ni ?? oi ?? 3);\n"
+            + "}\n",
+            "fn pair() -> (int, str) {\n"
+            + "    println(\"once\");\n"
+            + "    return (4, \"four\");\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "    let (n, word) = pair();\n"
+            + "    println(n);\n"
+            + "    println(word);\n"
+            + "    let mut (a, _) = (1, 2);\n"
+            + "    a = a + 10;\n"
+            + "    println(a);\n"
+            + "    let (x, y): (int, int) = (3, 4);\n"
+            + "    println(x + y);\n"
+            + "    let (p, q, _) = (1, 2, 3);\n"
+            + "    println(p + q);\n"
+            + "}\n",
+            "fn total(xs: ...int) -> int {\n"
+            + "    let mut acc = 0;\n"
+            + "    for x in xs { acc = acc + x; }\n"
+            + "    return acc;\n"
+            + "}\n"
+            + "fn total_from(start: int, xs: ...int) -> int {\n"
+            + "    return start + total(...xs);\n"
+            + "}\n"
+            + "fn first_of<T>(xs: ...T) -> T {\n"
+            + "    return xs[0];\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "    let base = [1, 2, 3];\n"
+            + "    let grown = [0, ...base, 4];\n"
+            + "    println(len(grown));\n"
+            + "    println(total(...grown));\n"
+            + "    println(total_from(100, ...base));\n"
+            + "    println(len(base));\n"
+            + "    println(base[0]);\n"
+            + "    let words = [\"a\", ...[\"b\", \"c\"], \"d\"];\n"
+            + "    println(words[2]);\n"
+            + "    let empty: [int] = [];\n"
+            + "    let same = [...empty, 9];\n"
+            + "    println(same[0]);\n"
+            + "    println(first_of(...[\"x\", \"y\"]));\n"
+            + "}\n",
+            "struct Point { x: int, y: int }\n"
+            + "impl Point {\n"
+            + "    fn sum(self) -> int { self.x + self.y }\n"
+            + "}\n"
+            + "trait Named {\n"
+            + "    fn name(self) -> str;\n"
+            + "    fn shout(self) -> str { self.name() + \"!\" }\n"
+            + "}\n"
+            + "struct Person { who: str }\n"
+            + "impl Named for Person {\n"
+            + "    fn name(self) -> str { self.who }\n"
+            + "}\n"
+            + "fn make() -> Point { Point { x: 1, y: 2 } }\n"
+            + "fn greet() -> str { \"hi\" }\n"
+            + "fn outer() -> int {\n"
+            + "    fn inner() -> int { 41 }\n"
+            + "    inner() + 1\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "    let p = make();\n"
+            + "    println(p.sum());\n"
+            + "    println(greet());\n"
+            + "    println(outer());\n"
+            + "    let per = Person { who: \"jay\" };\n"
+            + "    println(per.shout());\n"
+            + "    let f = fn(n: int) { n * 3 };\n"
+            + "    println(f(2));\n"
+            + "    let g = fn(n: int) -> int { n + 1 };\n"
+            + "    println(g(2));\n"
+            + "}\n",
+            "fn main() {\n"
+            + "    let base = 10;\n"
+            + "    let v = {\n"
+            + "        let t = base * 2;\n"
+            + "        t + 2\n"
+            + "    };\n"
+            + "    println(v);\n"
+            + "    let w = {\n"
+            + "        let u = {\n"
+            + "            let z = 3;\n"
+            + "            z * z\n"
+            + "        };\n"
+            + "        u + 1\n"
+            + "    };\n"
+            + "    println(w);\n"
+            + "    let mut total = 0;\n"
+            + "    let mut i = 0;\n"
+            + "    while i < 3 {\n"
+            + "        let step = {\n"
+            + "            let mut s = 0;\n"
+            + "            let mut j = 0;\n"
+            + "            while j < 2 {\n"
+            + "                if j == 1 { break; }\n"
+            + "                s = s + 1;\n"
+            + "                j = j + 1;\n"
+            + "            }\n"
+            + "            s\n"
+            + "        };\n"
+            + "        total = total + step;\n"
+            + "        i = i + 1;\n"
+            + "    }\n"
+            + "    println(total);\n"
+            + "}\n",
+            "fn twice(n: int) -> int {\n"
+            + "    n * 2\n"
+            + "}\n"
+            + "struct Point { x: int, y: int }\n"
+            + "impl Point {\n"
+            + "    fn scaled(self, k: int) -> Point {\n"
+            + "        return Point { x: self.x * k, y: self.y * k };\n"
+            + "    }\n"
+            + "    fn sum(self) -> int { return self.x + self.y; }\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "    let a = 1\n"
+            + "    let mut b = 2\n"
+            + "    b = b + a\n"
+            + "    println(b)\n"
+            + "    let p = Point { x: 2, y: 3 }\n"
+            + "    let chained = p\n"
+            + "        .scaled(2)\n"
+            + "        .sum()\n"
+            + "    println(chained)\n"
+            + "    let trailing = p.\n"
+            + "        scaled(3).\n"
+            + "        sum()\n"
+            + "    println(trailing)\n"
+            + "    println(twice(\n"
+            + "        21\n"
+            + "    ))\n"
+            + "    let total = 1 +\n"
+            + "        2 +\n"
+            + "        3\n"
+            + "    println(total)\n"
+            + "}\n",
+            "import \"option.fg\";\n"
+            + "struct Point { x: int, y: int }\n"
+            + "fn ident<T>(v: T) -> T {\n"
+            + "    let w = (v: T);\n"
+            + "    return w;\n"
+            + "}\n"
+            + "fn main() {\n"
+            + "    println((41: int) + 1);\n"
+            + "    println((\"hi\": str));\n"
+            + "    let p = (Point { x: 1, y: 2 }: Point);\n"
+            + "    println(p.x + p.y);\n"
+            + "    let xs = ([1, 2, 3]: [int]);\n"
+            + "    println(xs[2]);\n"
+            + "    let ro = ([4, 5, 6]: readonly [int]);\n"
+            + "    println(ro[1]);\n"
+            + "    let sized = ([7, 8]: [int; 2]);\n"
+            + "    println(sized[0] + sized[1]);\n"
+            + "    let empty_ro = ([]: readonly [int]);\n"
+            + "    println(len(empty_ro));\n"
+            + "    let nested = (([1, 2], 3): ([int], int));\n"
+            + "    println(nested.0[1] + nested.1);\n"
+            + "    let pair = ((1, \"a\"): (int, str));\n"
+            + "    println(pair.1);\n"
+            + "    let o = (opt_some(7): Option<int>);\n"
+            + "    println(o.value);\n"
+            + "    println(ident(9));\n"
+            + "    println(ident(\"s\"));\n"
+            + "}\n",
+            "import \"option.fg\";\n"
+            + "struct Point { x: int, y: int }\n"
+            + "fn main() {\n"
+            + "    let f = fn() { return opt_some(3); };\n"
+            + "    println(f().value);\n"
+            + "    let g = fn() -> Point { return Point { x: 5, y: 6 }; };\n"
+            + "    println(g().x + g().y);\n"
+            + "    let h = fn() { return (1, \"a\"); };\n"
+            + "    println(h().1);\n"
+            + "    let k = fn(n: int) {\n"
+            + "        if n > 0 { return [n]; }\n"
+            + "        return ([]: [int]);\n"
+            + "    };\n"
+            + "    println(len(k(2)));\n"
+            + "    println(len(k(0 - 1)));\n"
+            + "    let m = fn() { println(\"void lambda\"); };\n"
+            + "    m();\n"
+            + "}\n"
+        ],
+        [
+            "12\n"
+            + "15\n"
+            + "15\n"
+            + "8\n"
+            + "6\n"
+            + "20\n",
+            "7\n"
+            + "-1\n"
+            + "7\n"
+            + "5\n"
+            + "side\n"
+            + "99\n"
+            + "5\n",
+            "once\n"
+            + "4\n"
+            + "four\n"
+            + "11\n"
+            + "7\n"
+            + "3\n",
+            "5\n"
+            + "10\n"
+            + "106\n"
+            + "3\n"
+            + "1\n"
+            + "c\n"
+            + "9\n"
+            + "x\n",
+            "3\n"
+            + "hi\n"
+            + "42\n"
+            + "jay!\n"
+            + "6\n"
+            + "3\n",
+            "22\n"
+            + "10\n"
+            + "3\n",
+            "3\n"
+            + "10\n"
+            + "15\n"
+            + "42\n"
+            + "6\n",
+            "42\n"
+            + "hi\n"
+            + "3\n"
+            + "3\n"
+            + "5\n"
+            + "15\n"
+            + "0\n"
+            + "5\n"
+            + "a\n"
+            + "7\n"
+            + "9\n"
+            + "s\n",
+            "3\n"
+            + "11\n"
+            + "a\n"
+            + "1\n"
+            + "0\n"
+            + "void lambda\n"
+        ],
+        "12\n"
+        + "15\n"
+        + "15\n"
+        + "2\n"
+        + "-1\n"
+        + "7\n"
+        + "4\n"
+        + "four\n"
+        + "5\n"
+        + "10\n"
+        + "3\n"
+        + "42\n"
+        + "43\n"
+        + "10\n"
+        + "11\n"
+        + "|MTSEP|pipe literal target\toptchain method call\toptchain non-option\tcoalesce type mismatch\tdestructure duplicate\tdestructure one name\tspread fixed arity\tspread mixed pack\tspread not last\tspread overload\tspread wrong elem type\timplicit return missing\timplicit return semicolon\tblock return crosses\tblock break crosses\tblock assign outer\tsemi same line\tsemi declaration\tascribe mismatch\tascribe void\tascribe readonly launder\tidentity lambda still readonly\tlambda infer disagree\tlambda infer mixed bare\tlambda explicit void value|MTSEP|fn main() { println(1 |> 2); }\n"
+        + "|MTPROG|import \"option.fg\";\n"
+        + "fn main() { let o: Option<int> = opt_some(1); println(o?.unwrap()); }\n"
+        + "|MTPROG|struct P { x: int }\n"
+        + "fn main() { let p = P { x: 1 }; println(p?.x); }\n"
+        + "|MTPROG|import \"option.fg\";\n"
+        + "fn main() { let o: Option<int> = opt_some(1); println(o ?? \"s\"); }\n"
+        + "|MTPROG|fn main() { let (x, x) = (1, 2); println(x); }\n"
+        + "|MTPROG|fn main() { let (x) = (1, 2); println(x); }\n"
+        + "|MTPROG|fn f(a: int) -> int { return a; }\n"
+        + "fn main() { let xs = [1]; println(f(...xs)); }\n"
+        + "|MTPROG|fn total(xs: ...int) -> int { return xs[0]; }\n"
+        + "fn main() { let xs = [1]; println(total(10, ...xs)); }\n"
+        + "|MTPROG|fn total(xs: ...int) -> int { return xs[0]; }\n"
+        + "fn main() { let xs = [1]; println(total(...xs, 2)); }\n"
+        + "|MTPROG|fn f(a: int) -> int { return a; }\n"
+        + "fn f(a: str) -> int { return 0; }\n"
+        + "fn main() { let xs = [1]; println(f(...xs)); }\n"
+        + "|MTPROG|fn total(xs: ...int) -> int { return xs[0]; }\n"
+        + "fn main() { let xs = [\"a\"]; println(total(...xs)); }\n"
+        + "|MTPROG|fn f() -> int { let x = 1; }\n"
+        + "fn main() { println(f()); }\n"
+        + "|MTPROG|fn f() -> int { 1; }\n"
+        + "fn main() { println(f()); }\n"
+        + "|MTPROG|fn f() -> int { let v = { return 1; }; return v; }\n"
+        + "fn main() { println(f()); }\n"
+        + "|MTPROG|fn main() { let mut i = 0; while i < 3 { let v = { break; }; i = i + 1; } }\n"
+        + "|MTPROG|fn main() { let mut x = 1; let v = { x = 2; x }; println(v); }\n"
+        + "|MTPROG|fn main() { println(1) println(2); }\n"
+        + "|MTPROG|struct P { x: int y: int }\n"
+        + "fn main() { println(1); }\n"
+        + "|MTPROG|fn main() { println((\"s\": int)); }\n"
+        + "|MTPROG|fn main() { println((1: void)); }\n"
+        + "|MTPROG|fn main() { let ro: readonly [int] = [1, 2]; let ys = (ro: [int]); println(ys[0]); }\n"
+        + "|MTPROG|fn main() { let f = fn(__qasida_ascribe: [int]) -> [int] { return __qasida_ascribe; }; println(f([1])[0]); }\n"
+        + "|MTPROG|fn main() { let f = fn(n: int) { if n > 0 { return 1; } return \"s\"; }; println(f(1)); }\n"
+        + "|MTPROG|fn main() { let f = fn(n: int) { if n > 0 { return; } return 1; }; println(f(1)); }\n"
+        + "|MTPROG|fn main() { let f = fn() -> void { return 1; }; f(); }\n"
+        + "|MTSEP|pipe target must be a function, call, or method\toptional chaining method calls are not supported in v1\t\t\tduplicate\t\tspread (...expr) is only supported as the last argument\tspread must be the only variadic-pack argument in v1\tspread (...expr) is only supported as the last argument\tspread into an overloaded function is not supported in v1\tmust be [int]\t\t\treturn\tbreak\t\t\t\t\tvoid\tmust be [int], got readonly [int]\treturn type is readonly [int]\tlambda return type cannot be inferred\tmixes bare return\t");
+}
+
+fn main() -> int {
+    if test_top500_syntax() { return 0; }
+    return 1;
+}

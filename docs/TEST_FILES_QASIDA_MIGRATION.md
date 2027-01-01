@@ -3090,6 +3090,106 @@ scanning for the ```qasida fence instead of a regex, with the
 same declaration-fragment rule; pin_v1's fmt step still runs in
 place on the demo, as written.
 
+## Batch 29
+
+The two real regressions left by batch 28 are fixed in both
+compilers, and their test files are now Qasida-only: 2 more test
+files (750 Python lines) are deleted and replaced by
+`tests/test_<name>.fg` files (595 lines of data), run by the
+shared harness (`mt_run_bespoke29`). No Python launcher remains
+for these tests, and no selective-runner or ci.yml change was
+needed (neither is named in ci.yml; the harness is already a
+core file, so extending it invalidates cached selective passes
+as intended). 21 `tests/test_*.py` files remain.
+
+wave2_steals_v1 was real: a bare function reference carries the
+top effect row (`capabilities { * } fails { * }`), and an
+array-of-fn parameter (`[fn() -> int]`, structured.fg
+`sc_scope_sum`) rejected it, and also rejected a
+capabilities-none function, while a direct fn parameter
+accepted both; the row-spelled array type
+(`[fn() -> int capabilities {} fails {}]`) was rejected as not
+a value type. The fix is element-wise fn-row subtyping at the
+parameter boundary only (`accepts_param` recursing into
+array/tuple/generic containers, mirrored in the hosted
+checker): the callee binds the container readonly (deep), so
+no element can be written back through the wider spelling,
+while `accepts()` (let/return/field) stays exact for
+containers because index assignment aliases the caller's
+buffer and element subtyping there would launder a wider-row
+function into a narrower-row array. A `mut` array parameter
+stays exact. An explicit `fails {}` row is the empty set and
+fits any return type, so the row-spelled type is a value type
+in a container as well as directly (a non-empty fails row
+still needs a Result return with real variants; a needs row
+still may not sit in a container). The same root also broke
+push/index-assign element writes into a `[fn() -> int]`
+(matchguard demo) and mixed bare/pure array literals in
+either order; element writes now use `accepts()` against the
+declared element type, and array literals unify fn elements
+by row join (needs union, capabilities/fails union when both
+sides declare, else the plain TOP spelling).
+
+top500_syntax was real: ascribing an array
+(`([1, 2, 3]: [int])`, `([]: [int])`) desugared through an
+identity lambda whose plain parameter binds readonly, so the
+return mismatched `[int]` in both compilers (9/98 checks),
+spelling the ascription `readonly [int]` broke C closure
+mangling (`ForgeFn_readonly [int]_readonly [int]`), and the
+mismatch diagnostic reported the desugar's internal negative
+column key, differently in each compiler. The identity
+lambda is now marked as an ascription (Python
+`Lambda.ascribe`, hosted label `"ascribe"`): the checker
+binds its parameter at the written type and checks the
+operand with strict `accepts()`, so the value keeps exactly
+the ascribed type and a readonly operand cannot launder into
+a mutable ascription; a user-written identity lambda keeps
+the ordinary readonly-binding rules. Readonly and sized
+types mangle to valid C names (`Readonly_Array_int`,
+`Array2_int`, mirrored in the hosted infer pass), empty
+readonly literals fill from context in infer, row
+spellings of one array-of-fn type share a single C array
+typedef, a tuple with an array element inside a fn type
+mangles identically in both compilers, and diagnostics
+normalise negative desugar columns back to the
+operator's real column in both compilers.
+
+Both originals gained falsifiable regression checks and were
+re-run green before conversion: wave2_steals_v1 (mixed
+bare/pure literals both orders, capabilities-none and
+row-spelled parameters, nested-array and tuple parameters,
+push/index-assign writes, and top-row-into-pure, mut-exact,
+let-exact, needs-in-array rejections, both compilers, beside
+the original hosted/python/ASan program) and top500_syntax
+(readonly, sized, empty-readonly and nested-tuple
+ascriptions in the ascribe program; readonly-launder and
+user identity-lambda rejections; the real-column diagnostic
+check, both compilers). Converted: wave2_steals_v1 (main
+program hosted + python exact lines, ASan build/run of the
+Python emit, regression program and 4 rejections both
+compilers, environment inherited as written) and
+top500_syntax (9 programs + demo run/emit both compilers,
+byte-identical emit except lambda-infer as written, 25 error
+cases both compilers, real-column check, fmt idempotence;
+`QASIDA_COMPILER`/`QASIDA_STRICT_PROOFS` scrubbed and 180s
+per invocation as written). 119 checks across the batch.
+Verified: the extended Python originals all PASS, both
+converted tests PASS through the selective runner, and the
+hosted compiler was rebuilt (split-TU -O1, 2 jobs)
+with bootstrap parity 7/7.
+
+Batch 29 limits, beyond the shared limits below: case
+programs live in the scratch directory under tests/ where the
+originals used temp directories; container fn-row subtyping
+is parameter/element-write only, so a let annotation, return
+or field of `[fn() -> int]` still rejects a bare-function
+array literal exactly (the aliasing-soundness boundary
+above); an array of functions returning a struct/Option
+still hits the pre-existing closure-typedef ordering limit
+in C codegen, and a generic `Box<[fn() -> int]>` parameter
+the pre-existing duplicate array typedef, neither widened by
+this batch.
+
 ## Limits
 
 - A child killed by a signal surfaces through

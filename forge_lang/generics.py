@@ -82,11 +82,24 @@ def mangle_type(t):
         # A fn type inside a generic instantiation (Box<fn(int) ->
         # int>) mangles to its typedef name (Top-500 #103).
         return fn_mangle(t)
+    if t.startswith("readonly "):
+        # A readonly view inside a fn type / generic arg
+        # (`fn(readonly [int]) -> readonly [int]`, the
+        # readonly ascription identity lambda) shares the
+        # inner C layout but needs its own typedef name:
+        # the raw spelling is not a C identifier.
+        return "Readonly_" + mangle_type(t[len("readonly "):])
+    if t.startswith("mut "):
+        return "Mut_" + mangle_type(t[len("mut "):])
     g = parse_generic(t)
     if g is not None:
         base, args = g
         return base + "_" + "_".join(mangle_type(a) for a in args)
     if t.startswith("[") and t.endswith("]"):
+        from .sizedarrays import is_sized_array, sized_elem, sized_len
+        if is_sized_array(t):
+            return (f"Array{sized_len(t)}_"
+                    + mangle_type(sized_elem(t)))
         return "Array_" + mangle_type(t[1:-1])
     if t.startswith("(") and t.endswith(")"):
         # Tuple fragment (syntax-sugar batch): a fn type

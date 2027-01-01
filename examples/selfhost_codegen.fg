@@ -13522,9 +13522,25 @@ fn cg_generate(mut g0: HCodegen, mut prog: Node) -> str {
     }
     let nested: [str] = cg_sorted_mode(g.nested_arrays, 2);
     let mut ni: int = 0;
+    let mut seen_array_cnames: [str] = [];
     while ni < len(nested) {
         let t: str = nested[ni];
-        g = cg_emit(g, "typedef struct { " + cg_c_type(g, infer_array_elem(t)) + " *data; long long len; long long cap; long long *ref; } " + cg_c_type(g, t) + ";");
+        // Row spellings of one array-of-fn type share
+        // one C typedef name; emit it once (Python
+        // codegen _emit_composite_types).
+        let cn: str = cg_c_type(g, t);
+        let mut seen: bool = false;
+        let mut si: int = 0;
+        while si < len(seen_array_cnames) {
+            if seen_array_cnames[si] == cn {
+                seen = true;
+            }
+            si = si + 1;
+        }
+        if !seen {
+            push(seen_array_cnames, cn);
+            g = cg_emit(g, "typedef struct { " + cg_c_type(g, infer_array_elem(t)) + " *data; long long len; long long cap; long long *ref; } " + cn + ";");
+        }
         ni = ni + 1;
     }
     if has_structs || len(nested) > 0 {

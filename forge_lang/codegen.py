@@ -2165,7 +2165,14 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
                       f"long long *ref; }} ForgeArray_{name};")
         nested_early = self.collect_nested_array_types()
         from .sizedarrays import array_elem as _array_elem
+        seen_array_cnames = set()
         for t in nested_early:
+            # Row spellings of one array-of-fn type
+            # ([fn() -> int], [fn() -> int capabilities {}])
+            # share one C typedef name; emit it once.
+            if self._c_type(t) in seen_array_cnames:
+                continue
+            seen_array_cnames.add(self._c_type(t))
             self.emit(f"typedef struct {{ {self._c_type(_array_elem(t))} *data; long long len; "
                       f"long long cap; long long *ref; }} {self._c_type(t)};")
         if self.structs or nested_early:

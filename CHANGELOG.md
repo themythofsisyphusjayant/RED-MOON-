@@ -8,6 +8,45 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- The two real regressions proved in batch 28 are fixed in both
+  compilers, and their test files are now Qasida-only (batch 29):
+  wave2_steals_v1 and top500_syntax move from
+  `tests/test_<name>.py` (750 Python lines, deleted, no launcher)
+  to `tests/test_<name>.fg` data files (595 lines) run by the
+  shared Qasida harness (`mt_run_bespoke29`); 21
+  `tests/test_*.py` files remain. Array-of-fn parameters
+  (`[fn() -> int]`, structured.fg `sc_scope_sum`) now accept bare
+  functions (top row `capabilities { * } fails { * }`) and
+  capabilities-none functions element by element, as a direct fn
+  parameter always did; the row-spelled array type
+  (`[fn() -> int capabilities {} fails {}]`) is a value type
+  (an explicit `fails {}` is the empty set and fits any return
+  type); push/index-assign element writes and mixed array
+  literals (row join) accept the same values, while a `mut`
+  array parameter and a let annotation stay exact for
+  containers (index assignment aliases the caller's buffer, so
+  container subtyping there would launder rows). Array
+  ascription (`([1, 2, 3]: [int])`, `([]: [int])`) works again:
+  the identity lambda is marked as an ascription, binds at the
+  written type instead of the readonly view a plain heap
+  parameter binds, and its operand is checked strictly so a
+  readonly operand cannot launder into a mutable ascription;
+  `readonly [int]` and sized-array ascriptions emit valid C
+  closure names (`Readonly_Array_int`, `Array2_int`), empty
+  readonly literals fill from context, row spellings of
+  one array-of-fn type share a single C array typedef, a tuple
+  with an array element inside a fn type mangles identically in
+  both compilers, and diagnostics from
+  desugared nodes report the operator's real column instead of
+  the internal negative key (both compilers now agree). Both
+  originals gained falsifiable regression checks before
+  conversion (wave2: mixed bare/pure literals both orders,
+  row-spelled and nested/tuple parameters, push/index writes,
+  top-row-into-pure, mut-exact, let-exact and needs-in-array
+  rejections; top500: readonly/sized/empty-readonly/nested
+  ascriptions, readonly-launder and user identity-lambda
+  rejections, real-column diagnostic), 119 checks across the
+  batch. Limits are in `docs/TEST_FILES_QASIDA_MIGRATION.md`.
 - Direct fn-field call and file effect-total row: a
   fn-typed struct field can be called directly, `b.f(x)`
   (also `(b.f)(x)`, nested `o.inner.f(x)`, generic and

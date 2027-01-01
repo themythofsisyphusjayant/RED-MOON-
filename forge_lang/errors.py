@@ -196,6 +196,17 @@ class ForgeError(Exception):
                  severity="error"):
         self.message = message
         self.line = line
+        # Generated desugar nodes carry unique negative
+        # columns (-(col * 10000 + seq), parser._repos)
+        # so the hosted infer pass can key types by
+        # position; a diagnostic must report the
+        # operator's real column, never the internal
+        # key (the two compilers' seq counts differ, so
+        # the raw key also breaks diagnostic parity).
+        if isinstance(col, int) and col < 0:
+            col = (-col) // 10000
+        if isinstance(end_col, int) and end_col < 0:
+            end_col = (-end_col) // 10000
         self.col = col
         self.code = code or classify_error_code(message)
         self.end_line = end_line if end_line is not None else line

@@ -1,0 +1,141 @@
+// Tests for Wave 2 stdlib additions:
+//   - forge_lang/stdlib/propcheck_run.fg (callable property tests + binary shrinking)
+//   - forge_lang/stdlib/structured.fg (structured scope + deterministic race/timeout)
+//
+// Runs on both compilers (hosted and --python) and checks ASan cleanliness.
+//
+// Converted from tests/test_wave2_steals_v1.py (204 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_wave2_steals_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_wave2_steals_v1() -> bool {
+    return mt_run_bespoke29(
+        "wave2_steals_v1", 0,
+        "import \"propcheck_run.fg\";\n"
+        + "import \"structured.fg\";\n"
+        + "\n"
+        + "fn always_nonneg(x: int) -> bool {\n"
+        + "    return x * x >= 0;\n"
+        + "}\n"
+        + "\n"
+        + "fn under_42(x: int) -> bool {\n"
+        + "    return x < 42;\n"
+        + "}\n"
+        + "\n"
+        + "fn sum_lt_20(a: int, b: int) -> bool {\n"
+        + "    return a + b < 20;\n"
+        + "}\n"
+        + "\n"
+        + "fn work_a() -> int { return 11; }\n"
+        + "fn work_b() -> int { return 31; }\n"
+        + "\n"
+        + "fn main() -> int {\n"
+        + "    let ok: PropResult = pc_for_all_int(17, 200, 0, 1000, always_nonneg);\n"
+        + "    println(ok.passed, ok.trials);\n"
+        + "\n"
+        + "    let bad: PropResult = pc_for_all_int(17, 200, 0, 1000, under_42);\n"
+        + "    println(bad.passed, bad.shrunk_fail);\n"
+        + "\n"
+        + "    let pair: [int] = pc_for_all_pair(7, 200, 0, 50, sum_lt_20);\n"
+        + "    println(pair[0], pair[4] + pair[5]);\n"
+        + "\n"
+        + "    let tasks: [DetTask] = [\n"
+        + "        sc_task(\"primary\", 40, 1),\n"
+        + "        sc_task(\"replica\", 10, 2),\n"
+        + "        sc_task(\"cache\", 10, 3),\n"
+        + "    ];\n"
+        + "    let r: RaceOutcome = sc_det_race(tasks);\n"
+        + "    println(r.winner, r.elapsed_ms, r.value, r.cancelled);\n"
+        + "\n"
+        + "    let t_ok: [int] = sc_det_timeout(sc_task(\"fast\", 10, 99), 25);\n"
+        + "    let t_to: [int] = sc_det_timeout(sc_task(\"slow\", 50, 99), 25);\n"
+        + "    println(t_ok[0], t_ok[2], t_to[0], t_to[1]);\n"
+        + "    println(sc_det_all_done_ms(tasks));\n"
+        + "\n"
+        + "    let s: int = sc_scope_sum([work_a, work_b]);\n"
+        + "    println(s);\n"
+        + "    return 0;\n"
+        + "}\n",
+        "true 200\n"
+        + "false 42\n"
+        + "0 20\n"
+        + "replica 10 2 2\n"
+        + "0 99 1 25\n"
+        + "40\n"
+        + "42\n",
+        [
+            "top-row fn into capabilities-none array parameter",
+            "bare fn array into mut array parameter stays exact",
+            "let annotation stays exact for containers",
+            "needs row may not sit in an array type"
+        ],
+        [
+            "fn top() -> int { println(\"x\"); return 1; }\n"
+            + "fn via_pure(tasks: [fn() -> int capabilities {}]) -> int { return tasks[0](); }\n"
+            + "fn main() { println(via_pure([top])); }\n",
+            "fn work() -> int { return 1; }\n"
+            + "fn via_mut(mut tasks: [fn() -> int]) -> int { return tasks[0](); }\n"
+            + "fn main() { let mut xs = [work]; println(via_mut(xs)); }\n",
+            "fn work() -> int { return 1; }\n"
+            + "fn main() { let xs: [fn() -> int] = [work]; println(xs[0]()); }\n",
+            "fn via(tasks: [fn() -> int needs { fs }]) -> int { return 0; }\n"
+            + "fn main() { println(via([])); }\n"
+        ],
+        [
+            "must be [fn() -> int capabilities {}]",
+            "must be mut [fn() -> int]",
+            "declared [fn() -> int] but initialised",
+            "is not a value type"
+        ],
+        "fn work() -> int { return 11; }\n"
+        + "fn pure() -> int capabilities none { return 7; }\n"
+        + "fn via_arr(tasks: [fn() -> int]) -> int {\n"
+        + "    return tasks[0]() + tasks[1]();\n"
+        + "}\n"
+        + "fn via_pure(tasks: [fn() -> int capabilities {}]) -> int {\n"
+        + "    return tasks[0]();\n"
+        + "}\n"
+        + "fn via_row(tasks: [fn() -> int capabilities {} fails {}]) -> int {\n"
+        + "    return tasks[0]();\n"
+        + "}\n"
+        + "fn via_nested(tasks: [[fn() -> int]]) -> int {\n"
+        + "    return tasks[0][0]();\n"
+        + "}\n"
+        + "fn via_tuple(pair: (fn() -> int, int)) -> int {\n"
+        + "    return pair.0() + pair.1;\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    println(via_arr([work, pure]));\n"
+        + "    println(via_arr([pure, work]));\n"
+        + "    println(via_pure([pure]));\n"
+        + "    println(via_nested([[work]]));\n"
+        + "    println(via_tuple((work, 5)));\n"
+        + "    let mut tasks: [fn() -> int] = [];\n"
+        + "    push(tasks, work);\n"
+        + "    push(tasks, pure);\n"
+        + "    println(tasks[0]() + tasks[1]());\n"
+        + "    tasks[0] = pure;\n"
+        + "    println(tasks[0]());\n"
+        + "    return 0;\n"
+        + "}\n"
+        + "|MTSEP|18\n"
+        + "18\n"
+        + "7\n"
+        + "11\n"
+        + "16\n"
+        + "18\n"
+        + "7\n");
+}
+
+fn main() -> int {
+    if test_wave2_steals_v1() { return 0; }
+    return 1;
+}
