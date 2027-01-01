@@ -1056,16 +1056,25 @@ class CodegenStmtMixin:
         self._facts = {}
 
 
+    def _fs_range(self, stmt):
+        # Freestanding `for v in range(n)`: counted loop, no
+        # heap array (the checker admits exactly this shape).
+        return (self.freestanding
+                and isinstance(stmt.expr, A.Call)
+                and stmt.expr.name == "range"
+                and len(stmt.expr.args) == 1)
+
+    def _range_init(self, stmt, fs_range):
+        if fs_range:
+            return ("{ .start = 0, .end = "
+                    f"{self.gen_expr(stmt.expr.args[0])} }}")
+        return self.gen_expr(stmt.expr)
+
     def _gen_for(self, stmt, ret_type):
         _hoist_open = self._open_hoist_block(stmt)
         self._facts = {}
         arr_type = self.expr_type(stmt.expr)
-        # Freestanding `for v in range(n)`: counted loop, no
-        # heap array (the checker admits exactly this shape).
-        fs_range = (self.freestanding
-                    and isinstance(stmt.expr, A.Call)
-                    and stmt.expr.name == "range"
-                    and len(stmt.expr.args) == 1)
+        fs_range = self._fs_range(stmt)
         if arr_type == "range" or fs_range:
             # Lazy iteration: no array is built; the loop runs
             # directly over the endpoints. The increment can
@@ -1081,12 +1090,8 @@ class CodegenStmtMixin:
             end_label, cont_label = self._loop_goto_labels(stmt)
             self.emit("{")
             self.indent += 1
-            if fs_range:
-                self.emit(f"ForgeRange {rng_tmp} = "
-                          f"{{ .start = 0, .end = "
-                          f"{self.gen_expr(stmt.expr.args[0])} }};")
-            else:
-                self.emit(f"ForgeRange {rng_tmp} = {self.gen_expr(stmt.expr)};")
+            self.emit(f"ForgeRange {rng_tmp} = "
+                      f"{self._range_init(stmt, fs_range)};")
             self.emit(f"for (long long {stmt.name} = {rng_tmp}.start; "
                       f"{stmt.name} < {rng_tmp}.end; {stmt.name}++) {{")
             self.indent += 1
