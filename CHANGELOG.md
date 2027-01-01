@@ -8,6 +8,23 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- CI gate fix: `--blas` shim and complexity ratchet. The
+  BLAS shim replaced the runtime's `forge_parallel_matmul`
+  by exact whole-body text match; the perf slice's new
+  `forge_ever_spawned = 1;` line in that body silently
+  turned `--blas` into a no-op (still linked BLAS, dropped
+  the undersized-matrix bounds check, `test_blas_v1`
+  failed). The shim now locates the definition by
+  signature, replaces through its closing brace, and
+  raises if it cannot be found. Row polymorphism and the
+  perf slice also grew three functions past the complexity
+  ratchet (`checker._collect_overload_groups`,
+  `needs._expr`, `codegen_expr._gen_bin_op`, which
+  `test_library_day_20261222` gates on); each is split by
+  a behaviour-preserving helper extraction, baseline
+  unchanged. Own test:
+  `tests/test_gatefixk_blas_shim_v1.py`.
+
 - Perf: owned-string equality/copy and single-thread
   counters. Profile (frozen analyzer shape, 2M CSV rows,
   interleaved child-CPU timing): the agg key search was 25M

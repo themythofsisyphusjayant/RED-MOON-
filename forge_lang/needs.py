@@ -775,38 +775,7 @@ class _Resolver:
             expr.body = self._block(expr.body, inner)
             return expr
         if isinstance(expr, A.IndirectCall):
-            callee_kinds = self._row_needs_of(expr.callee, st)
-            if callee_kinds:
-                sentinel = next(
-                    (k for k in callee_kinds
-                     if k.startswith("row:")), None)
-                if st.capture and not set(callee_kinds) <= set(
-                        st.lambda_needs):
-                    if sentinel:
-                        self._row_escape(
-                            sentinel, "capture",
-                            expr.line, expr.col)
-                    self._escape(callee_kinds[0], "capture",
-                                 expr.line, expr.col)
-                if st.ctx in ("spawn", "defer"):
-                    if sentinel:
-                        self._row_escape(
-                            sentinel, st.ctx,
-                            expr.line, expr.col)
-                    self._escape(callee_kinds[0], st.ctx,
-                                 expr.line, expr.col)
-                concrete = [k for k in callee_kinds
-                            if not k.startswith("row:")]
-                if concrete:
-                    self._require_env(
-                        concrete, st, "indirect call",
-                        expr.line, expr.col)
-            expr.callee = self._expr(
-                expr.callee, st.derive(ctx="call"))
-            expr.args = [self._expr(
-                a, st.derive(ctx=self._arg_ctx(st)))
-                for a in expr.args]
-            return expr
+            return self._indirect_call_expr(expr, st)
         if isinstance(expr, A.MethodCall):
             expr.base = self._expr(expr.base, st)
             expr.args = [self._expr(
@@ -826,6 +795,40 @@ class _Resolver:
                           for e in expr.elems]
             return expr
         self._generic(expr, st)
+        return expr
+
+    def _indirect_call_expr(self, expr, st):
+        callee_kinds = self._row_needs_of(expr.callee, st)
+        if callee_kinds:
+            sentinel = next(
+                (k for k in callee_kinds
+                 if k.startswith("row:")), None)
+            if st.capture and not set(callee_kinds) <= set(
+                    st.lambda_needs):
+                if sentinel:
+                    self._row_escape(
+                        sentinel, "capture",
+                        expr.line, expr.col)
+                self._escape(callee_kinds[0], "capture",
+                             expr.line, expr.col)
+            if st.ctx in ("spawn", "defer"):
+                if sentinel:
+                    self._row_escape(
+                        sentinel, st.ctx,
+                        expr.line, expr.col)
+                self._escape(callee_kinds[0], st.ctx,
+                             expr.line, expr.col)
+            concrete = [k for k in callee_kinds
+                        if not k.startswith("row:")]
+            if concrete:
+                self._require_env(
+                    concrete, st, "indirect call",
+                    expr.line, expr.col)
+        expr.callee = self._expr(
+            expr.callee, st.derive(ctx="call"))
+        expr.args = [self._expr(
+            a, st.derive(ctx=self._arg_ctx(st)))
+            for a in expr.args]
         return expr
 
     def _needs_fn_value(self, expr, st):

@@ -151,27 +151,17 @@ def compile_file(path, mode="safe", require_main=True, debug=False, freestanding
                     no_overflow_checks=no_overflow_checks), program
 
 
-_BLAS_MATMUL_ORIG = (
-    "static ForgeFloatArray forge_parallel_matmul(ForgeFloatArray a, ForgeFloatArray b, long long n) {\n"
-    "    ForgeFloatArray out;\n"
-    "    out.len = n * n; out.cap = n * n;\n"
-    "    out.data = (double *)malloc(sizeof(double) * (size_t)(n * n > 0 ? n * n : 1));\n"
-    "    if (!out.data) forge_fail(\"out of memory\", FORGE_FAIL_OOM);\n"
-    "    out.ref = forge_arr_ref_new();\n"
-    "    if (n == 0) return out;\n"
-    "    int nthreads = n < 4 ? (int)n : 4;\n"
-    "    pthread_t th[4];\n"
-    "    ForgeMatTask tasks[4];\n"
-    "    long long chunk = (n + nthreads - 1) / nthreads;\n"
-    "    for (int i = 0; i < nthreads; i++) {\n"
-    "        tasks[i].a = a; tasks[i].b = b; tasks[i].out = out; tasks[i].n = n;\n"
-    "        tasks[i].rlo = (long long)i * chunk;\n"
-    "        tasks[i].rhi = tasks[i].rlo + chunk > n ? n : tasks[i].rlo + chunk;\n"
-    "        pthread_create(&th[i], NULL, forge_mat_worker, &tasks[i]);\n"
-    "    }\n"
-    "    for (int i = 0; i < nthreads; i++) pthread_join(th[i], NULL);\n"
-    "    return out;\n"
-    "}"
+# The --blas shim replaces the runtime's forge_parallel_matmul
+# definition (located by signature, replaced through its
+# closing brace at column 0) with the CBLAS version below.
+# It must NOT match the whole body text: a body edit in the
+# runtime (the perf slice added `forge_ever_spawned = 1;`)
+# silently turned --blas into a no-op that still linked BLAS
+# and dropped the undersized-matrix bounds check. If the
+# signature is absent the shim now fails loudly instead.
+_BLAS_MATMUL_SIG = (
+    "static ForgeFloatArray forge_parallel_matmul"
+    "(ForgeFloatArray a, ForgeFloatArray b, long long n) {\n"
 )
 
 _BLAS_MATMUL_SHIM = (
@@ -196,10 +186,23 @@ _BLAS_MATMUL_SHIM = (
 
 
 def _apply_blas_shim(c_source):
-    """Replace forge_parallel_matmul with a CBLAS dgemm implementation when --blas is enabled."""
-    if _BLAS_MATMUL_ORIG not in c_source:
-        return c_source
-    return c_source.replace(_BLAS_MATMUL_ORIG, _BLAS_MATMUL_SHIM, 1)
+    """Replace forge_parallel_matmul with a CBLAS dgemm implementation when --blas is enabled.
+
+    Raises ForgeError if the runtime definition cannot be
+    located: silently keeping the threaded implementation
+    would make --blas a no-op and drop its bounds check.
+    """
+    start = c_source.find(_BLAS_MATMUL_SIG)
+    if start < 0:
+        raise ForgeError(
+            "--blas: forge_parallel_matmul definition not found "
+            "in the emitted C; the CBLAS shim cannot be applied")
+    end = c_source.find("\n}\n", start)
+    if end < 0:
+        raise ForgeError(
+            "--blas: forge_parallel_matmul definition is not "
+            "terminated; the CBLAS shim cannot be applied")
+    return c_source[:start] + _BLAS_MATMUL_SHIM + c_source[end + 2:]
 
 
 def _blas_link_args():

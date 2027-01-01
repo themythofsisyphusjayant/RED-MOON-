@@ -602,6 +602,23 @@ class CodegenExprMixin:
             return self._gen_bin_op_fn_eq(expr)
         left = self.gen_expr(expr.left)
         right = self.gen_expr(expr.right)
+        str_res = self._gen_bin_op_str(expr, left, right)
+        if str_res is not None:
+            return str_res
+        if self.expr_type(expr.left) == "int" and self.expr_type(expr.right) == "int":
+            int_res = self._gen_bin_op_int(expr, left, right)
+            if int_res is not None:
+                return int_res
+        lt_t = self.expr_type(expr.left)
+        rt_t = self.expr_type(expr.right)
+        ft = lt_t if is_fixed_int(lt_t) else (rt_t if is_fixed_int(rt_t) else None)
+        if ft is not None:
+            fixed_res = self._gen_bin_op_fixed(expr, left, right, ft)
+            if fixed_res is not None:
+                return fixed_res
+        return f"({left} {expr.op} {right})"
+
+    def _gen_bin_op_str(self, expr, left, right):
         if expr.op == "+" and self.expr_type(expr.left) == "str":
             return self._builtin_call(expr, ["forge_concat(", ", ", ")"],
                                       [left, right], [expr.left, expr.right])
@@ -618,18 +635,7 @@ class CodegenExprMixin:
         if expr.op in ("==", "!=", "<", "<=", ">", ">=") and self.expr_type(expr.left) == "str":
             return self._builtin_call(expr, ["(strcmp(", ", ", f") {expr.op} 0)"],
                                       [left, right], [expr.left, expr.right])
-        if self.expr_type(expr.left) == "int" and self.expr_type(expr.right) == "int":
-            int_res = self._gen_bin_op_int(expr, left, right)
-            if int_res is not None:
-                return int_res
-        lt_t = self.expr_type(expr.left)
-        rt_t = self.expr_type(expr.right)
-        ft = lt_t if is_fixed_int(lt_t) else (rt_t if is_fixed_int(rt_t) else None)
-        if ft is not None:
-            fixed_res = self._gen_bin_op_fixed(expr, left, right, ft)
-            if fixed_res is not None:
-                return fixed_res
-        return f"({left} {expr.op} {right})"
+        return None
 
     def _gen_bin_op_fn_eq(self, expr):
         # Closure equality (Top-500 #101): same code pointer and env pointer.

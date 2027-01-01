@@ -5379,6 +5379,17 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 return None
         return {}
 
+    def _check_reserved_mangle_name(self, name, line, col):
+        # qasida_ovl/qasida_ext are reserved for overload and
+        # extension-method mangling in v1.
+        if "qasida_ovl" in name or "qasida_ext" in name:
+            marker = "qasida_ovl" if "qasida_ovl" in name else "qasida_ext"
+            kind = "overload" if marker == "qasida_ovl" else "extension-method"
+            raise ForgeError(
+                f"'{name}' contains '{marker}', which is reserved "
+                f"for {kind} mangling in v1; rename it",
+                line, col)
+
     def _collect_overload_groups(self, original_funcs):
         # Top-500 #107: group definitions by original name.
         # A name with 2+ definitions is an overload set when
@@ -5388,28 +5399,16 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         # error. Members are renamed to their mangled names
         # so every downstream name table stays unique.
         for sd in (getattr(self.program, "structs", None) or []):
-            base = sd.name.split("<")[0]
-            if "qasida_ovl" in base or "qasida_ext" in base:
-                marker = "qasida_ovl" if "qasida_ovl" in base else "qasida_ext"
-                kind = "overload" if marker == "qasida_ovl" else "extension-method"
-                raise ForgeError(
-                    f"'{base}' contains '{marker}', which is reserved "
-                    f"for {kind} mangling in v1; rename it",
-                    sd.line, sd.col)
+            self._check_reserved_mangle_name(
+                sd.name.split("<")[0], sd.line, sd.col)
         groups = {}
         group_order = []
         for fn in original_funcs:
             orig = getattr(fn, "overload_name", None) or fn.name
-            if ("qasida_ovl" in orig or "qasida_ext" in orig) \
-                    and not getattr(fn, "overload_name", None) \
+            if not getattr(fn, "overload_name", None) \
                     and not getattr(fn, "ext_name", None) \
                     and not getattr(fn, "op_name", None):
-                marker = "qasida_ovl" if "qasida_ovl" in orig else "qasida_ext"
-                kind = "overload" if marker == "qasida_ovl" else "extension-method"
-                raise ForgeError(
-                    f"'{orig}' contains '{marker}', which is reserved "
-                    f"for {kind} mangling in v1; rename it",
-                    fn.line, fn.col)
+                self._check_reserved_mangle_name(orig, fn.line, fn.col)
             if orig in BUILTINS:
                 raise ForgeError(f"'{orig}' is a builtin and cannot be redefined", fn.line, fn.col)
             if orig not in groups:
