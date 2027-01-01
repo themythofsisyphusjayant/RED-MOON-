@@ -8,6 +8,27 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Perf: analyzer split/free churn. Profile (gprof, 500k CSV
+  rows): `forge_free_str` 6.4M calls (~13/row, about half
+  freeing interned 1-char strings whose free is a no-op) and
+  `forge_split` 1M calls, each paying a malloc/free pair for
+  a ~96-byte two-piece arena plus a counting scan and a
+  second fill scan. The null/interned-char free check now
+  inlines at the call site (real frees go to
+  `forge_free_str_slow`); a short 1-byte-separator `split()`
+  that fits the largest small-string cache class is built in
+  one scan into a reused cache block and the last piece free
+  returns the wiped block to the cache (small general arenas
+  likewise; pieces that do not fit fall back unchanged).
+  Piece semantics, zero-on-free, and alloc/free accounting
+  are unchanged. Interleaved medians (identical output,
+  heavy parallel load): analyzer ratio 0.80 (mins
+  1299 -> 1014 ms per 500k rows); sieve/matmul mins
+  unchanged. Safe-mode traps still fire located; ASan/UBSan
+  clean. Hosted compiler rebuilt (bootstrap parity 7/7);
+  guide idiom updated. New
+  `tests/test_perf6_splitfree_v1.fg`.
+
 - Test migration batch 31: cow_v1, runtime_c_v1,
   perf_weak_sync_v1, user_tests_speed_v1, tailcall_v1 and
   ai_formats_v1 are Qasida-only (1,734 Python lines deleted,

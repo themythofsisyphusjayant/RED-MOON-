@@ -1,0 +1,139 @@
+// Perf slice: split small-arena cache + inline free fast path
+// (tests/test_perf6_splitfree_v1.fg).
+//
+// Profile first (1 Jan 2027, frozen analyzer shape, gprof on
+// 500k CSV rows): forge_free_str was 6.4M calls (~13/row,
+// about half freeing interned 1-char strings whose free is a
+// no-op) and forge_split 1M calls, each paying a malloc/free
+// pair for a ~96-byte two-piece arena plus a counting scan
+// and a second fill scan. Fixes, all in the C runtime header
+// (the named exception to .fg-default new code), so both
+// compilers pick them up through the embedded header:
+//
+// - forge_free_str inlines the null/interned-char check at
+//   the call site; real frees go to forge_free_str_slow.
+// - A short 1-byte-separator split that fits the largest
+//   small-string cache class is built in one scan into a
+//   reused cache block; the last piece free returns the
+//   wiped block to the cache. Pieces that do not fit fall
+//   back to the general arena path unchanged, and a small
+//   general arena also allocates from / returns to the cache.
+//
+// Piece semantics are unchanged: pieces are owned header
+// strings, a piece copied out of the array outlives it,
+// self-append on a piece detaches, alloc_count still counts
+// one per split and free_count one per piece.
+//
+// Run with `qasida test tests/test_perf6_splitfree_v1.fg` or
+// directly as a program; prints PASS lines, exits 1 on the
+// first mismatch.
+
+fn check(name: str, cond: bool) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name);
+    return 1;
+}
+
+fn test_perf6_splitfree_v1() -> bool {
+    return run_cases() == 0;
+}
+
+fn main() -> int {
+    return run_cases();
+}
+
+fn first_piece() -> str {
+    let parts: [str] = split("alpha,12345", ",");
+    return parts[0];
+}
+
+fn run_cases() -> int {
+    let mut fails: int = 0;
+
+    // Small split: the analyzer row shape.
+    let parts: [str] = split("alpha,12345", ",");
+    fails = fails + check("small split len", len(parts) == 2);
+    fails = fails + check("small split vals", parts[0] == "alpha" && parts[1] == "12345");
+    fails = fails + check("small split parse", parse_int(parts[1]) == 12345);
+
+    // A piece copied out of the array outlives the array.
+    fails = fails + check("piece outlives array", first_piece() == "alpha");
+
+    // Self-append on a small-arena piece detaches.
+    let mut piece: str = split("ab,cd", ",")[0];
+    piece = piece + "!";
+    fails = fails + check("piece append detaches", piece == "ab!");
+
+    // Edge shapes on the fast path.
+    fails = fails + check("empty input", len(split("", ",")) == 1 && split("", ",")[0] == "");
+    fails = fails + check("no separator", len(split("abc", ",")) == 1 && split("abc", ",")[0] == "abc");
+    fails = fails + check("trailing separator", len(split("a,", ",")) == 2 && split("a,", ",")[1] == "");
+    fails = fails + check("leading separator", len(split(",b", ",")) == 2 && split(",b", ",")[0] == "");
+    fails = fails + check("only separator", len(split(",", ",")) == 2);
+
+    // Many separators in a short input: pieces do not fit the
+    // cache block, general path must produce all of them.
+    let many: [str] = split("a,b,c,d,e,f,g,h", ",");
+    fails = fails + check("many pieces fallback", len(many) == 8 && many[0] == "a" && many[7] == "h");
+    let commas: [str] = split(",,,,,,,", ",");
+    fails = fails + check("empty pieces fallback", len(commas) == 8 && commas[3] == "");
+
+    // Long input and multi-byte separator: general path.
+    let long_parts: [str] = split("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,42", ",");
+    fails = fails + check("long split", len(long_parts) == 2 && len(long_parts[0]) == 84 && long_parts[1] == "42");
+    let multi: [str] = split("a::b::c", "::");
+    fails = fails + check("multi-byte sep", len(multi) == 3 && multi[1] == "b");
+    let empty_sep: [str] = split("abc", "");
+    fails = fails + check("empty sep", len(empty_sep) == 1 && empty_sep[0] == "abc");
+
+    // Interned-char frees stay no-ops through the inline path,
+    // and appending to an interned char still detaches.
+    let s: str = "a1b2";
+    let mut digits: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = s[i];
+        if str_compare(c, "0") >= 0 && str_compare(c, "9") <= 0 {
+            digits = digits + 1;
+        }
+        i = i + 1;
+    }
+    fails = fails + check("interned char loop", digits == 2 && s[1] == "1");
+    let mut ch: str = s[0];
+    ch = ch + ch;
+    fails = fails + check("interned append detaches", ch == "aa" && s[0] == "a");
+
+    // Churn: repeated small splits reuse cached arenas and
+    // stay correct; alloc accounting counts one per split.
+    let allocs0: int = alloc_count();
+    let mut total: int = 0;
+    let mut r: int = 0;
+    while r < 20000 {
+        let row: [str] = split("name044,12345", ",");
+        total = total + len(row[0]) + parse_int(row[1]);
+        r = r + 1;
+    }
+    fails = fails + check("split churn total", total == 20000 * (7 + 12345));
+    fails = fails + check("split alloc accounting", alloc_count() - allocs0 >= 20000);
+
+    // Split pieces stored into another array survive the
+    // source array's free and later cache reuse.
+    let mut keep: [str] = [];
+    let mut k: int = 0;
+    while k < 100 {
+        let row2: [str] = split("keepme,7", ",");
+        push(keep, row2[0]);
+        k = k + 1;
+    }
+    fails = fails + check("kept pieces survive", len(keep) == 100 && keep[0] == "keepme" && keep[99] == "keepme");
+
+    if fails == 0 {
+        println("ALL PASS perf6_splitfree");
+        return 0;
+    }
+    println("FAILURES perf6_splitfree");
+    return 1;
+}

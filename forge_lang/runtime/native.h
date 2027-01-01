@@ -189,7 +189,7 @@ static int forge_run_main(ForgeMainFn fn, int argc, char **argv) {
     return fn(argc, argv);
 }
 
-static void forge_free_str(char *p);
+static void forge_free_str_slow(char *p);
 /* Crash codes (Top-500 #60): the failure kind threaded through
    forge_fail. 0 is every other runtime failure (I/O, mmap,
    parse, ...); 1/2 are user fail()/assert() (freestanding
@@ -473,7 +473,7 @@ static void forge_bool_array_free(ForgeBoolArray a) {
 }
 static void forge_str_array_free(ForgeStrArray a) {
     if (a.ref && __atomic_sub_fetch(a.ref, 1, __ATOMIC_ACQ_REL) == 0) {
-        for (long long i = 0; i < a.len; i++) forge_free_str(a.data[i]);
+        for (long long i = 0; i < a.len; i++) forge_free_str_slow(a.data[i]);
         if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); }
         free(a.data);
         forge_arr_ref_free(a.ref);
@@ -672,13 +672,21 @@ static long long forge_str_frees = 0;
    array stays valid after the array itself is freed, exactly
    like an individually allocated piece. cap == len (no spare
    capacity): self-append on an arena piece detaches into a
-   fresh owned allocation first. */
+   fresh owned allocation first. Small arenas (perf slice,
+   1 Jan 2027): an arena that fits the largest small-string
+   cache class is allocated from that cache (cached == 1,
+   total == class size) and the last piece free returns the
+   wiped block to the cache instead of free() -- the analyzer
+   profile paid a malloc/free pair per CSV row for a ~96-byte
+   two-piece arena. Main thread only, like the cache itself;
+   a cached arena whose last piece is freed on a task thread
+   is plain free()d (it is a real class-size malloc block). */
 #define FORGE_STR_MAGIC 0x5141534944415354ULL
 #define FORGE_STR_ARENA_MAGIC 0x5141534944414152ULL
 #define FORGE_STR_CACHE_MAGIC 0x5141534944414348ULL
 #define FORGE_STR_INTERN_MAGIC 0x514153494441494eULL
 typedef struct { uint64_t magic; long long len; long long cap; } ForgeStrHdr;
-typedef struct { long long live; long long total; } ForgeStrArena;
+typedef struct { long long live; long long total; long long cached; } ForgeStrArena;
 static ForgeStrHdr *forge_str_hdr(char *p) { return ((ForgeStrHdr *)p) - 1; }
 static const ForgeStrHdr *forge_str_chdr(const char *p) { return ((const ForgeStrHdr *)p) - 1; }
 /* Small-string block cache (perf slice, 30 Dec 2026): the
@@ -822,7 +830,7 @@ static char *forge_copy_str(const char *s) {
     return p;
 }
 
-static void forge_free_str(char *p) {
+static void forge_free_str_slow(char *p) {
     if (p) {
         ForgeStrHdr *ah = forge_str_hdr(p);
         if (ah->magic == FORGE_STR_INTERN_MAGIC) return;
@@ -839,8 +847,17 @@ static void forge_free_str(char *p) {
                    sizeof(void *) + sizeof(ForgeStrHdr));
             __atomic_add_fetch(&forge_str_frees, 1, __ATOMIC_RELAXED);
             if (__atomic_sub_fetch(&ar->live, 1, __ATOMIC_ACQ_REL) == 0) {
-                memset(ar, 0, (size_t)ar->total);
-                free(ar);
+                long long total = ar->total;
+                int cls = (ar->cached && !forge_in_task)
+                    ? forge_str_cache_class((size_t)total) : -1;
+                memset(ar, 0, (size_t)total);
+                if (cls >= 0 && forge_str_cache_n[cls] < 128) {
+                    *(void **)ar = forge_str_cache[cls];
+                    forge_str_cache[cls] = ar;
+                    forge_str_cache_n[cls]++;
+                } else {
+                    free(ar);
+                }
             }
             return;
         }
@@ -866,6 +883,21 @@ static void forge_free_str(char *p) {
         }
         __atomic_add_fetch(&forge_str_frees, 1, __ATOMIC_RELAXED);
     }
+}
+
+/* Inline free fast path (perf slice, 1 Jan 2027): the
+   analyzer profile counted ~13 forge_free_str calls per CSV
+   row, about half of them freeing interned 1-char strings
+   (s[i] digit validation) whose free is a no-op -- each still
+   paid a call/return and a header read in the callee. The
+   null/intern check now inlines at the call site; everything
+   else goes to forge_free_str_slow. Callers defined before
+   this wrapper (forge_str_array_free) call the slow entry
+   directly, which keeps the intern no-op. */
+static FORGE_ALWAYS_INLINE void forge_free_str(char *p) {
+    if (!p) return;
+    if (forge_str_hdr(p)->magic == FORGE_STR_INTERN_MAGIC) return;
+    forge_free_str_slow(p);
 }
 
 static char *forge_str_at(const char *s, long long i) {
@@ -1782,6 +1814,34 @@ static int forge_run_command_argv(const char *prog, ForgeStrArray args) {
    releases the arena (see forge_free_str). A 1-byte separator
    scans with memchr; longer separators keep strstr. Empty
    separator keeps the old single-copy behaviour. */
+/* Arena block allocation: a small arena reuses a wiped
+   small-string cache block (allocated at class size, so the
+   last-free return in forge_free_str_slow can file it back
+   under the same class); anything larger, and every arena on
+   a task thread, is a plain malloc. */
+static ForgeStrArena *forge_arena_new(size_t arena, long long *cached,
+                                      long long *total) {
+    int cls = forge_in_task ? -1 : forge_str_cache_class(arena);
+    ForgeStrArena *ar;
+    if (cls >= 0) {
+        if (forge_str_cache_n[cls] > 0) {
+            ar = (ForgeStrArena *)forge_str_cache[cls];
+            forge_str_cache[cls] = *(void **)ar;
+            forge_str_cache_n[cls]--;
+        } else {
+            ar = (ForgeStrArena *)malloc(forge_str_cache_sizes[cls]);
+        }
+        *cached = 1;
+        *total = (long long)forge_str_cache_sizes[cls];
+    } else {
+        ar = (ForgeStrArena *)malloc(arena);
+        *cached = 0;
+        *total = (long long)arena;
+    }
+    if (!ar) forge_fail("out of memory", FORGE_FAIL_OOM);
+    return ar;
+}
+
 static ForgeStrArray forge_split(const char *s, const char *sep) {
     size_t sl = strlen(sep);
     if (sl == 0) {
@@ -1792,10 +1852,82 @@ static ForgeStrArray forge_split(const char *s, const char *sep) {
         forge_str_push(&out, forge_copy_str(s));
         return out;
     }
+    size_t total_len = strlen(s);
+    /* Small-input fast path (perf slice, 1 Jan 2027): a short
+       1-byte-separator split (the analyzer's per-row CSV split)
+       fits one largest-class cache block, so it is built in a
+       single scan into a reused block -- no counting scan, no
+       second scan, no malloc/free pair for the arena. If the
+       pieces do not fit (many separators), the wiped block
+       goes back to the cache and the general path below runs
+       unchanged. Piece semantics and alloc_count accounting
+       are identical to the general path. */
+    if (sl == 1 && !forge_in_task && total_len <= 64) {
+        size_t block = forge_str_cache_sizes[4];
+        ForgeStrArena *ar;
+        if (forge_str_cache_n[4] > 0) {
+            ar = (ForgeStrArena *)forge_str_cache[4];
+            forge_str_cache[4] = *(void **)ar;
+            forge_str_cache_n[4]--;
+        } else {
+            ar = (ForgeStrArena *)malloc(block);
+            if (!ar) forge_fail("out of memory", FORGE_FAIL_OOM);
+        }
+        char *cur = (char *)(ar + 1);
+        char *end = (char *)ar + block;
+        char *tmp[4];
+        long long pieces = 0;
+        const char *start = s;
+        size_t rem = total_len;
+        int fits = 1;
+        for (;;) {
+            const char *hit = (const char *)memchr(start, sep[0], rem);
+            size_t n = hit ? (size_t)(hit - start) : rem;
+            size_t slot = sizeof(void *) + sizeof(ForgeStrHdr) + n + 1;
+            slot = (slot + 7) & ~(size_t)7;
+            if (pieces >= 4 || slot > (size_t)(end - cur)) {
+                fits = 0;
+                break;
+            }
+            *(ForgeStrArena **)cur = ar;
+            ForgeStrHdr *h = (ForgeStrHdr *)(cur + sizeof(void *));
+            h->magic = FORGE_STR_ARENA_MAGIC;
+            h->len = (long long)n;
+            h->cap = (long long)n;
+            char *piece = (char *)(h + 1);
+            memcpy(piece, start, n);
+            piece[n] = '\0';
+            tmp[pieces++] = piece;
+            cur += slot;
+            if (!hit) break;
+            start = hit + 1;
+            rem -= n + 1;
+        }
+        if (fits) {
+            ar->live = pieces;
+            ar->total = (long long)block;
+            ar->cached = 1;
+            ForgeStrArray out;
+            out.len = pieces; out.cap = pieces;
+            out.ref = forge_arr_ref_new();
+            out.data = (char **)malloc(sizeof(char *) * (size_t)pieces);
+            if (!out.data) forge_fail("out of memory", FORGE_FAIL_OOM);
+            memcpy(out.data, tmp, sizeof(char *) * (size_t)pieces);
+            __atomic_add_fetch(&forge_str_allocs, 1, __ATOMIC_RELAXED);
+            return out;
+        }
+        memset(ar, 0, block);
+        if (forge_str_cache_n[4] < 128) {
+            *(void **)ar = forge_str_cache[4];
+            forge_str_cache[4] = ar;
+            forge_str_cache_n[4]++;
+        } else {
+            free(ar);
+        }
+    }
     long long pieces = 1;
     size_t arena = sizeof(ForgeStrArena);
     const char *start = s;
-    size_t total_len = strlen(s);
     size_t rem = total_len;
     for (;;) {
         const char *hit = sl == 1
@@ -1812,10 +1944,11 @@ static ForgeStrArray forge_split(const char *s, const char *sep) {
         start = hit + sl;
         rem -= n + sl;
     }
-    ForgeStrArena *ar = (ForgeStrArena *)malloc(arena);
-    if (!ar) forge_fail("out of memory", FORGE_FAIL_OOM);
+    long long cached, total;
+    ForgeStrArena *ar = forge_arena_new(arena, &cached, &total);
     ar->live = pieces;
-    ar->total = (long long)arena;
+    ar->total = total;
+    ar->cached = cached;
     ForgeStrArray out;
     out.len = pieces; out.cap = pieces;
     out.ref = forge_arr_ref_new();
