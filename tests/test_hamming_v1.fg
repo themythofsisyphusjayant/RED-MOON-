@@ -1,0 +1,78 @@
+// Library daily-ten 1 Jan 2027: hamming v1 (tests/test_hamming_v1.fg).
+// Pure Qasida in forge_lang/stdlib/hamming.fg: Hamming distance for strings and integers, similarity.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20270101/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 31 Dec batch.
+//
+// Converted from tests/test_hamming_v1.py (127 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_hamming_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_hamming_v1() -> bool {
+    return mt_run(
+        "hamming", "examples/hamming_demo.fg",
+        "3\n"
+        + "2\n"
+        + "2\n"
+        + "571\n"
+        + "true\n",
+        [
+            "empty equal",
+            "bits zero",
+            "all differ"
+        ],
+        [
+            "import \"hamming.fg\";\n"
+            + "fn main() {\n"
+            + "  println(hamming_distance(\"\", \"\"));\n"
+            + "}\n",
+            "import \"hamming.fg\";\n"
+            + "fn main() {\n"
+            + "  println(hamming_bits(0, 0));\n"
+            + "}\n",
+            "import \"hamming.fg\";\n"
+            + "fn main() {\n"
+            + "  println(hamming_distance(\"aaa\", \"bbb\"));\n"
+            + "}\n"
+        ],
+        [
+            "0\n",
+            "0\n",
+            "3\n"
+        ],
+        [
+            "unequal length",
+            "negative bits",
+            "similarity unequal"
+        ],
+        [
+            "import \"hamming.fg\";\n"
+            + "fn main() {\n"
+            + "  println(hamming_distance(\"ab\", \"abc\"));\n"
+            + "}\n",
+            "import \"hamming.fg\";\n"
+            + "fn main() {\n"
+            + "  println(hamming_bits(0 - 1, 0));\n"
+            + "}\n",
+            "import \"hamming.fg\";\n"
+            + "fn main() {\n"
+            + "  println(hamming_similarity_permille(\"a\", \"ab\"));\n"
+            + "}\n"
+        ],
+        [
+            "forge_lang/stdlib/hamming.fg",
+            "examples/hamming_demo.fg"
+        ]);
+}
+
+fn main() -> int {
+    if test_hamming_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,78 @@
+// Library daily-ten 1 Jan 2027: doi v1 (tests/test_doi_v1.fg).
+// Pure Qasida in forge_lang/stdlib/doi.fg: DOI normalization, validation, registrant and suffix extraction.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20270101/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 31 Dec batch.
+//
+// Converted from tests/test_doi_v1.py (127 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_doi_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_doi_v1() -> bool {
+    return mt_run(
+        "doi", "examples/doi_demo.fg",
+        "10.5281/zenodo.23895440\n"
+        + "true\n"
+        + "5281\n"
+        + "zenodo.23895440\n"
+        + "false\n",
+        [
+            "doi prefix",
+            "space invalid",
+            "no suffix invalid"
+        ],
+        [
+            "import \"doi.fg\";\n"
+            + "fn main() {\n"
+            + "  println(doi_normalize(\"doi:10.1000/XYZ123\"));\n"
+            + "}\n",
+            "import \"doi.fg\";\n"
+            + "fn main() {\n"
+            + "  println(doi_valid(\"10.1000/has space\"));\n"
+            + "}\n",
+            "import \"doi.fg\";\n"
+            + "fn main() {\n"
+            + "  println(doi_valid(\"10.1000/\"));\n"
+            + "}\n"
+        ],
+        [
+            "10.1000/xyz123\n",
+            "false\n",
+            "false\n"
+        ],
+        [
+            "registrant invalid",
+            "suffix invalid",
+            "suffix empty"
+        ],
+        [
+            "import \"doi.fg\";\n"
+            + "fn main() {\n"
+            + "  println(doi_registrant(\"10.123/abc\"));\n"
+            + "}\n",
+            "import \"doi.fg\";\n"
+            + "fn main() {\n"
+            + "  println(doi_suffix(\"not-a-doi\"));\n"
+            + "}\n",
+            "import \"doi.fg\";\n"
+            + "fn main() {\n"
+            + "  println(doi_suffix(\"10.1000/\"));\n"
+            + "}\n"
+        ],
+        [
+            "forge_lang/stdlib/doi.fg",
+            "examples/doi_demo.fg"
+        ]);
+}
+
+fn main() -> int {
+    if test_doi_v1() { return 0; }
+    return 1;
+}

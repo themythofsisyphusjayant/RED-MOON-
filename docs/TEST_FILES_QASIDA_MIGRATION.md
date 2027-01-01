@@ -3395,6 +3395,51 @@ probe described above, with the root skip noted;
 the ASan runs set ASAN_OPTIONS=use_sigaltstack=0,
 as the selective runner does in CI.
 
+## Batch 32
+
+The 1 Jan 2027 library daily-ten tests convert:
+10 more test files (dice_v1, cidr_v1, hamming_v1,
+doi_v1, mime_v1, cron_v1, jaccard_v1, braille_v1,
+httpstatus_v1, levenshtein_v1; 1,270 Python lines)
+are deleted and replaced by `tests/test_<name>.fg`
+files (790 lines of data), run by the shared harness
+(`mt_run`, the batch 19 daily-ten shape). No Python
+launcher remains for these tests, and no harness,
+selective-runner or ci.yml change was needed (none
+is named in ci.yml). 7 `tests/test_*.py` files
+remain: top500_batch1, async_batch_v1,
+systems_batch_y_v1, crashdump_v1, comptime_if_v1,
+gpu_matmul_v1 and cow_isolation_mut_v1.
+
+All 10 convert as written: demo under both
+compilers with the hosted == python parity check,
+the OK/FAIL cases under both compilers (6 cases
+each; dice/jaccard/levenshtein 6 OK + 0 FAIL, the
+rest 3 OK + 3 FAIL), fmt runs + fmt --check
+idempotent on the stdlib and demo files, and the
+ASan build/run of the emitted demo with the
+original flags. Check names, order, compiler
+modes, expected outputs, failure counts and final
+lines match the originals.
+
+200 checks across the batch (20 per file).
+Verified: all 10 Python originals PASS at the base
+head (`QASIDA_STRICT_PROOFS=1` as in CI, 20 checks
+each), and all 10 converted tests PASS through the
+selective runner on the rebased head (5 partitions
+with separate caches, `ulimit -s 65536` for the
+hosted compiler's recursion). The fmt checks left the stdlib and
+demo files byte-identical. No compiler change was
+needed, so the hosted compiler and shipped tools
+are untouched.
+
+Batch 32 limits, beyond the shared limits below:
+case programs live in the scratch directory under
+tests/ where the originals used temp files in the
+repo root; the ASan runs set
+ASAN_OPTIONS=use_sigaltstack=0, as the selective
+runner does in CI.
+
 ## Limits
 
 - A child killed by a signal surfaces through

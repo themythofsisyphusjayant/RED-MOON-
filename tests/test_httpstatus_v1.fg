@@ -1,0 +1,79 @@
+// Library daily-ten 1 Jan 2027: httpstatus v1 (tests/test_httpstatus_v1.fg).
+// Pure Qasida in forge_lang/stdlib/httpstatus.fg: HTTP status reason phrases and class checks.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20270101/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 31 Dec batch.
+//
+// Converted from tests/test_httpstatus_v1.py (127 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_httpstatus_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_httpstatus_v1() -> bool {
+    return mt_run(
+        "httpstatus", "examples/httpstatus_demo.fg",
+        "OK\n"
+        + "Not Found\n"
+        + "5\n"
+        + "true\n"
+        + "true\n"
+        + "Unknown\n",
+        [
+            "teapot",
+            "redirect class",
+            "server error"
+        ],
+        [
+            "import \"httpstatus.fg\";\n"
+            + "fn main() {\n"
+            + "  println(httpstatus_reason(418));\n"
+            + "}\n",
+            "import \"httpstatus.fg\";\n"
+            + "fn main() {\n"
+            + "  println(httpstatus_is_redirect(301));\n"
+            + "}\n",
+            "import \"httpstatus.fg\";\n"
+            + "fn main() {\n"
+            + "  println(httpstatus_is_server_error(200));\n"
+            + "}\n"
+        ],
+        [
+            "I'm a Teapot\n",
+            "true\n",
+            "false\n"
+        ],
+        [
+            "code too low",
+            "code too high",
+            "code zero"
+        ],
+        [
+            "import \"httpstatus.fg\";\n"
+            + "fn main() {\n"
+            + "  println(httpstatus_reason(99));\n"
+            + "}\n",
+            "import \"httpstatus.fg\";\n"
+            + "fn main() {\n"
+            + "  println(httpstatus_class(600));\n"
+            + "}\n",
+            "import \"httpstatus.fg\";\n"
+            + "fn main() {\n"
+            + "  println(httpstatus_is_success(0));\n"
+            + "}\n"
+        ],
+        [
+            "forge_lang/stdlib/httpstatus.fg",
+            "examples/httpstatus_demo.fg"
+        ]);
+}
+
+fn main() -> int {
+    if test_httpstatus_v1() { return 0; }
+    return 1;
+}

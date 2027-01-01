@@ -1,0 +1,78 @@
+// Library daily-ten 1 Jan 2027: mime v1 (tests/test_mime_v1.fg).
+// Pure Qasida in forge_lang/stdlib/mime.fg: MIME type lookup by extension and filename.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20270101/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 31 Dec batch.
+//
+// Converted from tests/test_mime_v1.py (127 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_mime_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_mime_v1() -> bool {
+    return mt_run(
+        "mime", "examples/mime_demo.fg",
+        "text/html\n"
+        + "application/json\n"
+        + "image/png\n"
+        + "application/octet-stream\n"
+        + "true\n",
+        [
+            "svg",
+            "no extension",
+            "top level"
+        ],
+        [
+            "import \"mime.fg\";\n"
+            + "fn main() {\n"
+            + "  println(mime_for_filename(\"icon.svg\"));\n"
+            + "}\n",
+            "import \"mime.fg\";\n"
+            + "fn main() {\n"
+            + "  println(mime_for_filename(\"Makefile\"));\n"
+            + "}\n",
+            "import \"mime.fg\";\n"
+            + "fn main() {\n"
+            + "  println(mime_top_level(\"image/png\"));\n"
+            + "}\n"
+        ],
+        [
+            "image/svg+xml\n",
+            "application/octet-stream\n",
+            "image\n"
+        ],
+        [
+            "top level no slash",
+            "is_text no slash",
+            "top level empty"
+        ],
+        [
+            "import \"mime.fg\";\n"
+            + "fn main() {\n"
+            + "  println(mime_top_level(\"text\"));\n"
+            + "}\n",
+            "import \"mime.fg\";\n"
+            + "fn main() {\n"
+            + "  println(mime_is_text(\"text\"));\n"
+            + "}\n",
+            "import \"mime.fg\";\n"
+            + "fn main() {\n"
+            + "  println(mime_top_level(\"\"));\n"
+            + "}\n"
+        ],
+        [
+            "forge_lang/stdlib/mime.fg",
+            "examples/mime_demo.fg"
+        ]);
+}
+
+fn main() -> int {
+    if test_mime_v1() { return 0; }
+    return 1;
+}

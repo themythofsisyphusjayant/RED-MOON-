@@ -8,6 +8,18 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Test migration batch 32: the 1 Jan 2027 library
+  daily-ten tests (dice_v1, cidr_v1, hamming_v1, doi_v1,
+  mime_v1, cron_v1, jaccard_v1, braille_v1,
+  httpstatus_v1, levenshtein_v1) are Qasida-only
+  (1,270 Python lines deleted, 790 lines of .fg data,
+  7 test_*.py remain), run by the shared harness
+  (`mt_run`, the batch 19 daily-ten shape) with the
+  same demo parity, OK/FAIL cases under both
+  compilers, fmt idempotence and ASan checks as the
+  originals (200 checks). No compiler change; hosted
+  compiler and shipped tools untouched.
+
 - Perf: analyzer split/free churn. Profile (gprof, 500k CSV
   rows): `forge_free_str` 6.4M calls (~13/row, about half
   freeing interned 1-char strings whose free is a no-op) and

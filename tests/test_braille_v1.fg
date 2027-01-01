@@ -1,0 +1,78 @@
+// Library daily-ten 1 Jan 2027: braille v1 (tests/test_braille_v1.fg).
+// Pure Qasida in forge_lang/stdlib/braille.fg: grade-1 braille letter patterns (6-dot), encode, decode, validation.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20270101/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 31 Dec batch.
+//
+// Converted from tests/test_braille_v1.py (127 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_braille_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_braille_v1() -> bool {
+    return mt_run(
+        "braille", "examples/braille_demo.fg",
+        "110010 010100\n"
+        + "100000 000000 101011\n"
+        + "h\n"
+        + "true\n"
+        + "false\n",
+        [
+            "roundtrip z",
+            "space pattern",
+            "uppercase"
+        ],
+        [
+            "import \"braille.fg\";\n"
+            + "fn main() {\n"
+            + "  println(braille_letter(braille_pattern(\"z\")));\n"
+            + "}\n",
+            "import \"braille.fg\";\n"
+            + "fn main() {\n"
+            + "  println(braille_pattern(\" \"));\n"
+            + "}\n",
+            "import \"braille.fg\";\n"
+            + "fn main() {\n"
+            + "  println(braille_encode(\"AB\"));\n"
+            + "}\n"
+        ],
+        [
+            "z\n",
+            "000000\n",
+            "100000 110000\n"
+        ],
+        [
+            "digit unsupported",
+            "bad pattern length",
+            "unknown pattern"
+        ],
+        [
+            "import \"braille.fg\";\n"
+            + "fn main() {\n"
+            + "  println(braille_pattern(\"1\"));\n"
+            + "}\n",
+            "import \"braille.fg\";\n"
+            + "fn main() {\n"
+            + "  println(braille_letter(\"101\"));\n"
+            + "}\n",
+            "import \"braille.fg\";\n"
+            + "fn main() {\n"
+            + "  println(braille_letter(\"111111\"));\n"
+            + "}\n"
+        ],
+        [
+            "forge_lang/stdlib/braille.fg",
+            "examples/braille_demo.fg"
+        ]);
+}
+
+fn main() -> int {
+    if test_braille_v1() { return 0; }
+    return 1;
+}

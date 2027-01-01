@@ -1,0 +1,81 @@
+// Library daily-ten 1 Jan 2027: dice v1 (tests/test_dice_v1.fg).
+// Pure Qasida in forge_lang/stdlib/dice.fg: Dice bigram coefficient (per mille).
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20270101/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 31 Dec batch.
+//
+// Converted from tests/test_dice_v1.py (127 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_dice_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_dice_v1() -> bool {
+    return mt_run(
+        "dice", "examples/dice_demo.fg",
+        "250\n"
+        + "500\n"
+        + "1000\n"
+        + "0\n"
+        + "4\n",
+        [
+            "no overlap",
+            "empty equal",
+            "repeated bigram",
+            "single equal",
+            "count empty",
+            "half overlap"
+        ],
+        [
+            "import \"dice.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dice_bigram_permille(\"ab\", \"cd\"));\n"
+            + "}\n",
+            "import \"dice.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dice_bigram_permille(\"\", \"\"));\n"
+            + "}\n",
+            "import \"dice.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dice_bigram_permille(\"aaa\", \"aa\"));\n"
+            + "}\n",
+            "import \"dice.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dice_bigram_permille(\"a\", \"a\"));\n"
+            + "}\n",
+            "import \"dice.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dice_bigram_count(\"\"));\n"
+            + "}\n",
+            "import \"dice.fg\";\n"
+            + "fn main() {\n"
+            + "  println(dice_bigram_permille(\"abcd\", \"abce\"));\n"
+            + "}\n"
+        ],
+        [
+            "0\n",
+            "1000\n",
+            "666\n",
+            "1000\n",
+            "0\n",
+            "666\n"
+        ],
+        [],
+        [
+
+        ],
+        [
+            "forge_lang/stdlib/dice.fg",
+            "examples/dice_demo.fg"
+        ]);
+}
+
+fn main() -> int {
+    if test_dice_v1() { return 0; }
+    return 1;
+}

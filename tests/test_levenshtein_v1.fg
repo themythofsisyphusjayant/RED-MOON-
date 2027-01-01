@@ -1,0 +1,81 @@
+// Library daily-ten 1 Jan 2027: levenshtein v1 (tests/test_levenshtein_v1.fg).
+// Pure Qasida in forge_lang/stdlib/levenshtein.fg: Levenshtein edit distance and similarity.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20270101/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 31 Dec batch.
+//
+// Converted from tests/test_levenshtein_v1.py (127 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_levenshtein_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_levenshtein_v1() -> bool {
+    return mt_run(
+        "levenshtein", "examples/levenshtein_demo.fg",
+        "3\n"
+        + "2\n"
+        + "3\n"
+        + "571\n"
+        + "true\n",
+        [
+            "insert only",
+            "delete only",
+            "identical",
+            "substitute",
+            "similarity empty",
+            "gumbo gambol"
+        ],
+        [
+            "import \"levenshtein.fg\";\n"
+            + "fn main() {\n"
+            + "  println(levenshtein_distance(\"\", \"abc\"));\n"
+            + "}\n",
+            "import \"levenshtein.fg\";\n"
+            + "fn main() {\n"
+            + "  println(levenshtein_distance(\"abc\", \"\"));\n"
+            + "}\n",
+            "import \"levenshtein.fg\";\n"
+            + "fn main() {\n"
+            + "  println(levenshtein_distance(\"same\", \"same\"));\n"
+            + "}\n",
+            "import \"levenshtein.fg\";\n"
+            + "fn main() {\n"
+            + "  println(levenshtein_distance(\"cat\", \"cut\"));\n"
+            + "}\n",
+            "import \"levenshtein.fg\";\n"
+            + "fn main() {\n"
+            + "  println(levenshtein_similarity_permille(\"\", \"\"));\n"
+            + "}\n",
+            "import \"levenshtein.fg\";\n"
+            + "fn main() {\n"
+            + "  println(levenshtein_distance(\"gumbo\", \"gambol\"));\n"
+            + "}\n"
+        ],
+        [
+            "3\n",
+            "3\n",
+            "0\n",
+            "1\n",
+            "1000\n",
+            "2\n"
+        ],
+        [],
+        [
+
+        ],
+        [
+            "forge_lang/stdlib/levenshtein.fg",
+            "examples/levenshtein_demo.fg"
+        ]);
+}
+
+fn main() -> int {
+    if test_levenshtein_v1() { return 0; }
+    return 1;
+}

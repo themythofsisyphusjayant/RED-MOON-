@@ -1,0 +1,81 @@
+// Library daily-ten 1 Jan 2027: jaccard v1 (tests/test_jaccard_v1.fg).
+// Pure Qasida in forge_lang/stdlib/jaccard.fg: Jaccard character-set similarity (per mille).
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20270101/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 31 Dec batch.
+//
+// Converted from tests/test_jaccard_v1.py (127 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_jaccard_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_jaccard_v1() -> bool {
+    return mt_run(
+        "jaccard", "examples/jaccard_demo.fg",
+        "428\n"
+        + "1000\n"
+        + "0\n"
+        + "3\n"
+        + "7\n",
+        [
+            "both empty",
+            "disjoint",
+            "duplicates ignored",
+            "half",
+            "intersection empty",
+            "unique union"
+        ],
+        [
+            "import \"jaccard.fg\";\n"
+            + "fn main() {\n"
+            + "  println(jaccard_char_permille(\"\", \"\"));\n"
+            + "}\n",
+            "import \"jaccard.fg\";\n"
+            + "fn main() {\n"
+            + "  println(jaccard_char_permille(\"ab\", \"cd\"));\n"
+            + "}\n",
+            "import \"jaccard.fg\";\n"
+            + "fn main() {\n"
+            + "  println(jaccard_union_size(\"aab\", \"bc\"));\n"
+            + "}\n",
+            "import \"jaccard.fg\";\n"
+            + "fn main() {\n"
+            + "  println(jaccard_char_permille(\"ab\", \"bc\"));\n"
+            + "}\n",
+            "import \"jaccard.fg\";\n"
+            + "fn main() {\n"
+            + "  println(jaccard_intersection_size(\"\", \"a\"));\n"
+            + "}\n",
+            "import \"jaccard.fg\";\n"
+            + "fn main() {\n"
+            + "  println(jaccard_union_size(\"aaa\", \"aaa\"));\n"
+            + "}\n"
+        ],
+        [
+            "1000\n",
+            "0\n",
+            "3\n",
+            "333\n",
+            "0\n",
+            "1\n"
+        ],
+        [],
+        [
+
+        ],
+        [
+            "forge_lang/stdlib/jaccard.fg",
+            "examples/jaccard_demo.fg"
+        ]);
+}
+
+fn main() -> int {
+    if test_jaccard_v1() { return 0; }
+    return 1;
+}
