@@ -2328,6 +2328,16 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             if getattr(fn, "type_params", None):
                 continue
             if fn.name != "main":
+                # accept4/fcntl64: the runtime header already
+                # declares these (sys/socket.h under _GNU_SOURCE,
+                # fcntl.h) with prototypes the int-mapped extern
+                # signature cannot match (sockaddr/socklen_t
+                # pointers; variadic), so redeclaring them is a
+                # conflicting-types error. The header declaration
+                # is the one calls use.
+                if getattr(fn, "is_extern", False) and fn.name in (
+                        "accept4", "fcntl64"):
+                    continue
                 sig = self.c_sig_extern(fn) if getattr(fn, "is_extern", False) else self.c_sig(fn)
                 self.emit(f"{sig};")
         self.lines.append("")

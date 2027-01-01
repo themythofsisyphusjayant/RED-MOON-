@@ -1,0 +1,147 @@
+// Top-500 batch 1: #15 binary/octal literals and digit separators, #61 continue on native, big32 kernel and WASM (big32 model checks skipped as environment when the model is absent).
+//
+// Converted from tests/test_top500_batch1.py (206 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_top500_batch1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_top500_batch1() -> bool {
+    return mt_run_bespoke33(
+        "top500_batch1", 3,
+        "fn put(c: int) {\n" +
+        "  poke32(0x10000000, c);\n" +
+        "}\n" +
+        "\n" +
+        "fn print_int(v: int) {\n" +
+        "  if v < 0 {\n" +
+        "    put(45);\n" +
+        "    print_int(0 - v);\n" +
+        "    return;\n" +
+        "  }\n" +
+        "  if v >= 10 {\n" +
+        "    print_int(v / 10);\n" +
+        "  }\n" +
+        "  put(48 + v % 10);\n" +
+        "}\n" +
+        "\n" +
+        "fn trap_handler(frame: int) {\n" +
+        "  let cause = csr_read(834);\n" +
+        "  if cause < 0 {\n" +
+        "    poke32(0x10000018, 0 - 1);\n" +
+        "    poke32(0x1000001C, 0 - 1);\n" +
+        "    return;\n" +
+        "  }\n" +
+        "  csr_write(833, csr_read(833) + 4);\n" +
+        "}\n" +
+        "\n" +
+        "fn main() {\n" +
+        "  let mut i: int = 0;\n" +
+        "  let mut s: int = 0;\n" +
+        "  while i < 10 {\n" +
+        "    i = i + 1;\n" +
+        "    if i % 2 == 0 {\n" +
+        "      continue;\n" +
+        "    }\n" +
+        "    s = s + i;\n" +
+        "  }\n" +
+        "  print_int(s);\n" +
+        "  put(10);\n" +
+        "  let mut t: int = 0;\n" +
+        "  for v in range(10) {\n" +
+        "    if v % 2 == 0 {\n" +
+        "      continue;\n" +
+        "    }\n" +
+        "    t = t + v;\n" +
+        "  }\n" +
+        "  print_int(t);\n" +
+        "  put(10);\n" +
+        "  put(68);\n" +
+        "  put(79);\n" +
+        "  put(78);\n" +
+        "  put(69);\n" +
+        "  put(10);\n" +
+        "  csr_write(773, 0);\n" +
+        "  let h = ecall(0, 0);\n" +
+        "}\n",
+        "25\n" +
+        "25\n" +
+        "DONE\n",
+        [
+"0b",
+"0o8",
+"1__2",
+"1_"
+],
+        [
+"fn main() {\n" +
+        "  println(0b);\n" +
+        "}\n",
+"fn main() {\n" +
+        "  println(0o8);\n" +
+        "}\n",
+"fn main() {\n" +
+        "  println(1__2);\n" +
+        "}\n",
+"fn main() {\n" +
+        "  println(1_);\n" +
+        "}\n"
+],
+        [
+"binary",
+"octal",
+"underscore",
+"underscore"
+],
+        "fn main() {\n" +
+        "  println(0b1010);\n" +
+        "  println(0o777);\n" +
+        "  println(1_000);\n" +
+        "  println(0xFF_FF);\n" +
+        "}\n" +
+        "|MTSEP|fn main() {\n" +
+        "  let mut i: int = 0;\n" +
+        "  let mut s: int = 0;\n" +
+        "  while i < 10 {\n" +
+        "    i = i + 1;\n" +
+        "    if i % 2 == 0 {\n" +
+        "      continue;\n" +
+        "    }\n" +
+        "    s = s + i;\n" +
+        "  }\n" +
+        "  println(s);\n" +
+        "  let mut t: int = 0;\n" +
+        "  for v in range(10) {\n" +
+        "    if v % 2 == 0 {\n" +
+        "      continue;\n" +
+        "    }\n" +
+        "    t = t + v;\n" +
+        "  }\n" +
+        "  println(t);\n" +
+        "}\n" +
+        "|MTSEP|fn main() {\n" +
+        "  let mut i: int = 0;\n" +
+        "  let mut s: int = 0;\n" +
+        "  while i < 10 {\n" +
+        "    i = i + 1;\n" +
+        "    if i % 2 == 0 {\n" +
+        "      continue;\n" +
+        "    }\n" +
+        "    s = s + i;\n" +
+        "  }\n" +
+        "  println(s);\n" +
+        "}\n");
+}
+
+fn main() -> int {
+    if test_top500_batch1() {
+        return 0;
+    }
+    return 1;
+}

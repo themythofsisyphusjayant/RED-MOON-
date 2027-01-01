@@ -8,6 +8,33 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Test migration batch 33 (final remainder): the last
+  7 test_*.py files of the migration remainder
+  (top500_batch1, async_batch_v1, systems_batch_y_v1,
+  crashdump_v1, comptime_if_v1, gpu_matmul_v1,
+  cow_isolation_mut_v1) are Qasida-only (2,819 Python
+  lines deleted, 2,563 lines of .fg data; the only
+  test_*.py left is the newly added
+  test_gatefixk_blas_shim_v1.py), run by the shared
+  harness (`mt_run_bespoke33`; native conversion for
+  cow_isolation_mut/async_batch/comptime_if/
+  top500_batch1, scratch probes for gpu_matmul/
+  systems_batch_y/crashdump, 367 checks). Two failing
+  originals were real regressions, fixed in both
+  compilers with the hosted binary rebuilt (bootstrap
+  parity 7/7): extern redeclarations of
+  accept4/fcntl64 conflicted with the runtime
+  header's _GNU_SOURCE prototypes and broke every
+  async demo in both compilers (both codegens now
+  omit those redeclarations), and `for v in range(n)`
+  tripped the freestanding heap gate although every
+  backend lowers it as a counted loop (both checkers
+  admit that shape freestanding; both native codegens
+  emit the counted loop). Big32-model, MOON-OS-kernel
+  and sandbox-ASan checks report
+  skipped-as-environment where absent and execute
+  where provided.
+
 - CI gate fix: `--blas` shim and complexity ratchet. The
   BLAS shim replaced the runtime's `forge_parallel_matmul`
   by exact whole-body text match; the perf slice's new

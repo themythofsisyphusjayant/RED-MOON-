@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-25)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-33)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -3439,6 +3439,104 @@ tests/ where the originals used temp files in the
 repo root; the ASan runs set
 ASAN_OPTIONS=use_sigaltstack=0, as the selective
 runner does in CI.
+
+## Batch 33
+
+The final remainder converts: the last 7
+`tests/test_*.py` files (top500_batch1, async_batch_v1,
+systems_batch_y_v1, crashdump_v1, comptime_if_v1,
+gpu_matmul_v1, cow_isolation_mut_v1; 2,819 Python lines)
+are deleted and replaced by `tests/test_<name>.fg` files
+(2,563 lines of data), run by the shared harness
+(`mt_run_bespoke33`, one mode per file). No Python
+launcher remains for these tests, and no
+selective-runner or ci.yml change was needed (none is
+named in ci.yml; the harness is already a core file, so
+extending it invalidates cached selective passes as
+intended). The migration remainder is complete; the
+only `tests/test_*.py` left is the newly added
+test_gatefixk_blas_shim_v1.py, which arrived after
+this batch was prepared.
+
+cow_isolation_mut_v1, async_batch_v1, comptime_if_v1
+and top500_batch1 convert natively: their programs,
+cases and expected outputs are data in the `.fg` file
+and the harness performs the original checks in the
+same order under the same compiler modes, with the
+same names and final lines. gpu_matmul_v1,
+systems_batch_y_v1 and crashdump_v1 run their adapted
+originals as scratch probes (the batch 18/27/31
+precedent) because their check logic is the test: an
+f64 reference computation compared bit-exactly, a
+local TLS server with certificate/hostname cases, and
+big32 model register/dmem inspection plus `/proc`
+maps. Every probe check is reported to and counted by
+the harness, including a final probe-completed check
+so a crashed probe cannot pass silently.
+
+Two failing originals were real compiler regressions,
+fixed in both compilers with the hosted binary
+rebuilt (bootstrap parity 7/7):
+
+- async_batch_v1: every demo failed to compile in both
+  compilers with conflicting types for `accept4` (and
+  `fcntl64`). The runtime header now defines
+  `_GNU_SOURCE` and includes `<sys/socket.h>` /
+  `<fcntl.h>`, which declare these with prototypes the
+  int-mapped extern signature cannot match
+  (sockaddr/socklen_t pointers; variadic). Both
+  codegens now omit the extern redeclaration for
+  `accept4`/`fcntl64` and let the header declaration
+  serve the calls.
+- top500_batch1: the continue kernel no longer built
+  for big32: `for v in range(10)` tripped the
+  freestanding heap gate because `range()` returns a
+  heap-backed `[int]`, even though every backend
+  lowers a range for-source as a counted loop. Both
+  checkers now admit exactly that shape freestanding
+  (only the bound is checked; a `range()` value used
+  anywhere else is still rejected), and both native
+  codegens emit the counted loop freestanding, as the
+  big32 codegen already did.
+
+Environment-only checks report skipped-as-environment
+with the reason and execute where the environment
+provides them, following the batch 31 root-skip
+precedent: the big32 model checks in top500_batch1,
+comptime_if_v1 and crashdump_v1 (model absent: no
+sibling `big32/tools`, no `BIG32_TOOLS_DIR`), the
+MOON-OS kernel size gate in crashdump_v1 (kernel
+absent), and the ASan demo runs in async_batch_v1 /
+systems_batch_y_v1 when ASan fails to deallocate its
+shadow in the sandbox (empty stdout, error code 22,
+every demo alike; CI executes those runs). No check
+was weakened or dropped: skipped checks keep their
+names and counts.
+
+367 checks across the batch. Verified: the Python
+originals cow_isolation_mut_v1 PASS at the base head;
+async_batch_v1 and top500_batch1 fail only on the two
+regressions above, comptime_if_v1 and crashdump_v1
+pass every check up to the absent big32 model,
+systems_batch_y_v1 passes except the three ASan
+sandbox runs, and gpu_matmul_v1 passes through the
+n=256 simulated bit-exact check (`QASIDA_STRICT_PROOFS=1`
+as in CI). All 7 converted tests PASS through the
+selective runner on the rebased head (6 partitions,
+separate caches, `ulimit -s 65536`), with the big32
+model and MOON-OS kernel provided so those checks
+execute rather than skip. Bootstrap parity 7/7
+byte-identical after the hosted rebuild; ruff clean
+on the touched Python.
+
+Batch 33 limits, beyond the shared limits below:
+case programs and probes live in the scratch
+directory under tests/ where the originals used temp
+directories; comptime_if_v1 clears `/tmp/qasida_cache`
+before each invocation, as the original did; the
+probe conversions keep their Python check logic as
+data in the `.fg` file, reported and counted by the
+harness; the environment skips above apply.
 
 ## Limits
 

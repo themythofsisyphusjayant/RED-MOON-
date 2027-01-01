@@ -1060,7 +1060,13 @@ class CodegenStmtMixin:
         _hoist_open = self._open_hoist_block(stmt)
         self._facts = {}
         arr_type = self.expr_type(stmt.expr)
-        if arr_type == "range":
+        # Freestanding `for v in range(n)`: counted loop, no
+        # heap array (the checker admits exactly this shape).
+        fs_range = (self.freestanding
+                    and isinstance(stmt.expr, A.Call)
+                    and stmt.expr.name == "range"
+                    and len(stmt.expr.args) == 1)
+        if arr_type == "range" or fs_range:
             # Lazy iteration: no array is built; the loop runs
             # directly over the endpoints. The increment can
             # never overflow: it fires only while x < end, so
@@ -1075,7 +1081,12 @@ class CodegenStmtMixin:
             end_label, cont_label = self._loop_goto_labels(stmt)
             self.emit("{")
             self.indent += 1
-            self.emit(f"ForgeRange {rng_tmp} = {self.gen_expr(stmt.expr)};")
+            if fs_range:
+                self.emit(f"ForgeRange {rng_tmp} = "
+                          f"{{ .start = 0, .end = "
+                          f"{self.gen_expr(stmt.expr.args[0])} }};")
+            else:
+                self.emit(f"ForgeRange {rng_tmp} = {self.gen_expr(stmt.expr)};")
             self.emit(f"for (long long {stmt.name} = {rng_tmp}.start; "
                       f"{stmt.name} < {rng_tmp}.end; {stmt.name}++) {{")
             self.indent += 1

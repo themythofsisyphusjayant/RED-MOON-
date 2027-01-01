@@ -1,0 +1,444 @@
+// GPU backend Phase 1: parallel for matmul, emit-cuda structure, CPU-stub simulator bit-exact vs the f64 reference at n=2/64/256, named subset rejections, hosted rejection, nvcc-absent build, fmt (probe: the reference computation is the test logic; every check reported to and counted by the harness).
+//
+// Converted from tests/test_gpu_matmul_v1.py (421 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_gpu_matmul_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_gpu_matmul_v1() -> bool {
+    return mt_run_bespoke33(
+        "gpu_matmul_v1", 4,
+        "#!/usr/bin/env python3\n" +
+        "\"\"\"Own test for the Qasida GPU backend, Phase 1 (`parallel for` matmul).\n" +
+        "\n" +
+        "What is pinned here (DESIGN.md Phase 1):\n" +
+        "- `parallel for` parses as a contextual keyword (plain `parallel`\n" +
+        "  as an identifier still works) and the demo checks + runs\n" +
+        "  natively (Python compiler) with the known result 19 22 43 50.\n" +
+        "- `qasida emit-cuda` produces a real .cu (kernels + host code),\n" +
+        "  NOT the old canned program: the .cu has a __global__ kernel\n" +
+        "  with the right signature, a <<<blocks, 256>>> launch, and\n" +
+        "  EVERY cuda* call wrapped in FORGE_CUDA_CHECK.\n" +
+        "- The emitted .cu, run through the CPU stub simulator\n" +
+        "  (tools/simulate_cu.py), is BIT-EXACT vs a pure-Python f64\n" +
+        "  reference computed in the same summation order (%.17g per\n" +
+        "  element) for n=2, n=64 and n=256. A tolerance gate would hide\n" +
+        "  real bugs, so there is none: the strings must match exactly.\n" +
+        "- The v1 subset is enforced with NAMED errors: every rejected\n" +
+        "  construct inside a `parallel for` body fails `check` with the\n" +
+        "  exact message the design pins.\n" +
+        "- The hosted compiler does NOT parse `parallel for` in v1\n" +
+        "  (Python-only, like big32/WASM) — pinned as a failing check,\n" +
+        "  not silently skipped.\n" +
+        "\n" +
+        "What this test does NOT prove (the pending hardware gate):\n" +
+        "that nvcc accepts the .cu or that a real T4 executes it. The\n" +
+        "simulator replaces the CUDA runtime with host calls and the\n" +
+        "<<<>>> launch with serial thread loops — it proves the emitted\n" +
+        "LOGIC is right. The Kaggle run (see\n" +
+        "~/workspace/goals/qasida-on-gpu/PHASE1_LAUNCH.md) is the gate\n" +
+        "that proves the toolchain + hardware path.\n" +
+        "\n" +
+        "Run: python3 tests/test_gpu_matmul_v1.py\n" +
+        "Exit 0 iff every case passes.\n" +
+        "\"\"\"\n" +
+        "import os\n" +
+        "import re\n" +
+        "import subprocess\n" +
+        "import sys\n" +
+        "import tempfile\n" +
+        "\n" +
+        "REPO = sys.argv[1]\n" +
+        "FORGE = os.path.join(REPO, \"forge.py\")\n" +
+        "SIMULATE = os.path.join(REPO, \"tools\", \"simulate_cu.py\")\n" +
+        "DEMO = os.path.join(REPO, \"examples\", \"gpu_matmul_demo.fg\")\n" +
+        "\n" +
+        "# ------------------------------------------------------------------\n" +
+        "# Programs.\n" +
+        "# ------------------------------------------------------------------\n" +
+        "\n" +
+        "DEMO_EXPECTED = \"19\\n22\\n43\\n50\\n\"\n" +
+        "\n" +
+        "\n" +
+        "def _lcg_values(count, seed):\n" +
+        "    \"\"\"Deterministic values in [-1, 1), multiples of 0.001 (so the\n" +
+        "    Qasida literal round-trips to the exact same f64).\"\"\"\n" +
+        "    out = []\n" +
+        "    x = seed\n" +
+        "    for _ in range(count):\n" +
+        "        x = (1103515245 * x + 12345) % (1 << 31)\n" +
+        "        out.append(((x % 2000) - 1000) / 1000.0)\n" +
+        "    return out\n" +
+        "\n" +
+        "\n" +
+        "def _fmt_floats(vals):\n" +
+        "    return \", \".join(repr(v) for v in vals)\n" +
+        "\n" +
+        "\n" +
+        "def _gen_matmul_prog(n, seed):\n" +
+        "    \"\"\"Square n x n matmul via `parallel for`, printing every\n" +
+        "    element of C (one per line).\"\"\"\n" +
+        "    a = _lcg_values(n * n, seed)\n" +
+        "    b = _lcg_values(n * n, seed + 7)\n" +
+        "    return f\"\"\"fn main() -> int {{\n" +
+        "    let n = {n};\n" +
+        "    let a = [{_fmt_floats(a)}];\n" +
+        "    let b = [{_fmt_floats(b)}];\n" +
+        "    let mut out = [{_fmt_floats([0.0] * (n * n))}];\n" +
+        "    parallel for idx in 0..(n * n) {{\n" +
+        "        let r = idx / n;\n" +
+        "        let c = idx % n;\n" +
+        "        let mut s = 0.0;\n" +
+        "        for k in 0..n {{\n" +
+        "            s = s + a[r * n + k] * b[k * n + c];\n" +
+        "        }}\n" +
+        "        out[idx] = s;\n" +
+        "    }}\n" +
+        "    for i in 0..(n * n) {{\n" +
+        "        println(out[i]);\n" +
+        "    }}\n" +
+        "    return 0;\n" +
+        "}}\n" +
+        "\"\"\"\n" +
+        "\n" +
+        "\n" +
+        "def _py_matmul(a, b, n):\n" +
+        "    \"\"\"Pure-Python f64 reference, same per-element summation order\n" +
+        "    as the kernel (k = 0..n-1, left-to-right accumulation).\"\"\"\n" +
+        "    out = []\n" +
+        "    for r in range(n):\n" +
+        "        for c in range(n):\n" +
+        "            s = 0.0\n" +
+        "            for k in range(n):\n" +
+        "                s = s + a[r * n + k] * b[k * n + c]\n" +
+        "            out.append(s)\n" +
+        "    return out\n" +
+        "\n" +
+        "\n" +
+        "# (name, program, expected error substring) — every case must fail\n" +
+        "# `forge.py --python check` with rc != 0 and the substring in stderr.\n" +
+        "NEG_CASES = [\n" +
+        "    (\"neg_str\", \"\"\"fn main() -> int {\n" +
+        "    let a = [1.0, 2.0];\n" +
+        "    let mut out = [0.0, 0.0];\n" +
+        "    parallel for i in 0..2 {\n" +
+        "        let s = \"hi\";\n" +
+        "        out[i] = a[i];\n" +
+        "    }\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "\"\"\", \"string literals are not supported inside 'parallel for' in v1\"),\n" +
+        "    (\"neg_call\", \"\"\"fn dbl(x: float) -> float { return x * 2.0; }\n" +
+        "fn main() -> int {\n" +
+        "    let a = [1.0, 2.0];\n" +
+        "    let mut out = [0.0, 0.0];\n" +
+        "    parallel for i in 0..2 {\n" +
+        "        out[i] = dbl(a[i]);\n" +
+        "    }\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "\"\"\", \"function calls are not supported inside 'parallel for' in v1\"),\n" +
+        "    (\"neg_print\", \"\"\"fn main() -> int {\n" +
+        "    let a = [1.0, 2.0];\n" +
+        "    let mut out = [0.0, 0.0];\n" +
+        "    parallel for i in 0..2 {\n" +
+        "        println(a[i]);\n" +
+        "        out[i] = a[i];\n" +
+        "    }\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "\"\"\", \"function calls are not supported inside 'parallel for' in v1\"),\n" +
+        "    (\"neg_spawn\", \"\"\"fn work() -> int { return 1; }\n" +
+        "fn main() -> int {\n" +
+        "    let a = [1.0, 2.0];\n" +
+        "    let mut out = [0.0, 0.0];\n" +
+        "    parallel for i in 0..2 {\n" +
+        "        spawn work();\n" +
+        "        out[i] = a[i];\n" +
+        "    }\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "\"\"\", \"spawn is not supported inside 'parallel for' in v1\"),\n" +
+        "    (\"neg_arraylit\", \"\"\"fn main() -> int {\n" +
+        "    let mut out = [0.0, 0.0];\n" +
+        "    parallel for i in 0..2 {\n" +
+        "        let t = [1.0, 2.0];\n" +
+        "        out[i] = t[i];\n" +
+        "    }\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "\"\"\", \"array literals (heap allocation) are not supported inside 'parallel for' in v1\"),\n" +
+        "    (\"neg_nested\", \"\"\"fn main() -> int {\n" +
+        "    let a = [1.0, 2.0];\n" +
+        "    let mut out = [0.0, 0.0];\n" +
+        "    parallel for i in 0..2 {\n" +
+        "        parallel for j in 0..2 {\n" +
+        "            out[i] = a[j];\n" +
+        "        }\n" +
+        "    }\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "\"\"\", \"nested 'parallel for' is not supported in v1\"),\n" +
+        "    (\"neg_outer_write\", \"\"\"fn main() -> int {\n" +
+        "    let a = [1.0, 2.0];\n" +
+        "    let mut total = 0.0;\n" +
+        "    parallel for i in 0..2 {\n" +
+        "        total = total + a[i];\n" +
+        "    }\n" +
+        "    println(total);\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "\"\"\", \"parallel for body must not write to 'total'\"),\n" +
+        "    (\"neg_break\", \"\"\"fn main() -> int {\n" +
+        "    let a = [1.0, 2.0];\n" +
+        "    let mut out = [0.0, 0.0];\n" +
+        "    outer: parallel for i in 0..2 {\n" +
+        "        if a[i] > 1.5 { break outer; }\n" +
+        "        out[i] = a[i];\n" +
+        "    }\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "\"\"\", \"break cannot target a 'parallel for' loop in v1\"),\n" +
+        "    (\"neg_non_range\", \"\"\"fn main() -> int {\n" +
+        "    let a = [1.0, 2.0];\n" +
+        "    let mut out = [0.0, 0.0];\n" +
+        "    parallel for x in a {\n" +
+        "        out[0] = x;\n" +
+        "    }\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "\"\"\", \"parallel for needs a range (0..n) in v1\"),\n" +
+        "    (\"neg_return\", \"\"\"fn main() -> int {\n" +
+        "    let a = [1.0, 2.0];\n" +
+        "    let mut out = [0.0, 0.0];\n" +
+        "    parallel for i in 0..2 {\n" +
+        "        return 1;\n" +
+        "    }\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "\"\"\", \"return is not supported inside 'parallel for' in v1\"),\n" +
+        "    (\"neg_lambda\", \"\"\"fn main() -> int {\n" +
+        "    let a = [1.0, 2.0];\n" +
+        "    let mut out = [0.0, 0.0];\n" +
+        "    parallel for i in 0..2 {\n" +
+        "        let f = fn(x: float) -> float { return x; };\n" +
+        "        out[i] = f(a[i]);\n" +
+        "    }\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "\"\"\", \"closures are not supported inside 'parallel for' in v1\"),\n" +
+        "    (\"neg_field\", \"\"\"struct P { x: float, y: float }\n" +
+        "fn main() -> int {\n" +
+        "    let p = P { x: 1.0, y: 2.0 };\n" +
+        "    let mut out = [0.0, 0.0];\n" +
+        "    parallel for i in 0..2 {\n" +
+        "        out[i] = p.x;\n" +
+        "    }\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "\"\"\", \"struct field access is not supported inside 'parallel for' in v1\"),\n" +
+        "    (\"neg_generator\", \"\"\"fn g() -> Generator<int> {\n" +
+        "    parallel for i in 0..2 {\n" +
+        "        yield i;\n" +
+        "    }\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "\"\"\", \"parallel for is not supported inside a generator function in v1\"),\n" +
+        "    (\"neg_structlit\", \"\"\"struct P { x: float, y: float }\n" +
+        "fn main() -> int {\n" +
+        "    let mut out = [0.0, 0.0];\n" +
+        "    parallel for i in 0..2 {\n" +
+        "        let p = P { x: 1.0, y: 2.0 };\n" +
+        "        out[i] = p.x;\n" +
+        "    }\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "\"\"\", \"structs and tuples are not supported inside 'parallel for' in v1\"),\n" +
+        "]\n" +
+        "\n" +
+        "\n" +
+        "def _clear_cache():\n" +
+        "    subprocess.run([\"rm\", \"-rf\", \"/tmp/qasida_cache\"], capture_output=True, check=False)\n" +
+        "\n" +
+        "\n" +
+        "def _run(cmd, cwd=REPO, timeout=600):\n" +
+        "    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,\n" +
+        "                          timeout=timeout, check=False)\n" +
+        "\n" +
+        "\n" +
+        "def _write_prog(tmpdir, name, program):\n" +
+        "    path = os.path.join(tmpdir, name + \".fg\")\n" +
+        "    with open(path, \"w\") as f:\n" +
+        "        f.write(program)\n" +
+        "    return path\n" +
+        "\n" +
+        "\n" +
+        "def _emit(prog_path, cu_path):\n" +
+        "    _clear_cache()\n" +
+        "    r = _run([\"python3\", FORGE, \"--python\", \"emit-cuda\", prog_path,\n" +
+        "              \"-o\", cu_path])\n" +
+        "    if r.returncode != 0:\n" +
+        "        return None, r.stderr\n" +
+        "    with open(cu_path) as f:\n" +
+        "        return f.read(), \"\"\n" +
+        "\n" +
+        "\n" +
+        "def _simulate(cu_path):\n" +
+        "    r = _run([\"python3\", SIMULATE, cu_path], timeout=900)\n" +
+        "    return r.returncode, r.stdout, r.stderr\n" +
+        "\n" +
+        "\n" +
+        "def _native_run(prog_path):\n" +
+        "    _clear_cache()\n" +
+        "    r = _run([\"python3\", FORGE, \"--python\", \"run\", prog_path], timeout=900)\n" +
+        "    return r.returncode, r.stdout, r.stderr\n" +
+        "\n" +
+        "\n" +
+        "def main():\n" +
+        "    failures = []\n" +
+        "    total = 0\n" +
+        "\n" +
+        "    def check(name, ok, detail=\"\"):\n" +
+        "        nonlocal total\n" +
+        "        total += 1\n" +
+        "        print(name + \"\\t\" + str(bool(ok)) + \"\\t\" + str(detail).replace(\"\\t\", \" \").replace(\"\\n\", \" \"), flush=True)\n" +
+        "        if not ok:\n" +
+        "            failures.append(name)\n" +
+        "\n" +
+        "    tmpdir = tempfile.mkdtemp(prefix=\"gpu_matmul_test_\")\n" +
+        "\n" +
+        "    # ---- structure of the emitted .cu (demo) ----\n" +
+        "    cu, err = _emit(DEMO, os.path.join(tmpdir, \"demo.cu\"))\n" +
+        "    check(\"emit_demo_ok\", cu is not None, err[-300:] if err else \"\")\n" +
+        "    if cu is not None:\n" +
+        "        check(\"cu_has_kernel_sig\",\n" +
+        "              \"__global__ void __forge_kernel_0(\" in cu)\n" +
+        "        check(\"cu_launch_config\",\n" +
+        "              re.search(r\"__forge_kernel_0<<<\\S+, 256>>>\", cu) is not None)\n" +
+        "        check(\"cu_bound_check\",\n" +
+        "              \"if (idx >= __forge_end_0) return;\" in cu)\n" +
+        "        check(\"cu_all_cuda_calls_checked\",\n" +
+        "              len(re.findall(r\"cuda(Malloc|Memcpy|Free|GetLastError|\"\n" +
+        "                             r\"DeviceSynchronize)\\(\", cu)) ==\n" +
+        "              len(re.findall(r\"FORGE_CUDA_CHECK\\(cuda(Malloc|Memcpy|Free|\"\n" +
+        "                             r\"GetLastError|DeviceSynchronize)\\(\", cu)) and\n" +
+        "              \"cudaMalloc(\" in cu,\n" +
+        "              \"some cuda* call is not wrapped in FORGE_CUDA_CHECK\")\n" +
+        "        check(\"cu_has_sync_checks\",\n" +
+        "              \"FORGE_CUDA_CHECK(cudaGetLastError());\" in cu and\n" +
+        "              \"FORGE_CUDA_CHECK(cudaDeviceSynchronize());\" in cu)\n" +
+        "        check(\"cu_no_canned_program\",\n" +
+        "              \"forge_dot_kernel\" not in cu and\n" +
+        "              \"forge_cuda_dot\" not in cu and\n" +
+        "              \"parallel_dot\" not in cu)\n" +
+        "        check(\"cu_f64_kernel\",\n" +
+        "              \"const double *a\" in cu and \"double *out\" in cu)\n" +
+        "\n" +
+        "    # ---- n=2: known case, native + simulated, exact ----\n" +
+        "    rc, out, err = _native_run(DEMO)\n" +
+        "    check(\"n2_native\", rc == 0 and out == DEMO_EXPECTED,\n" +
+        "          f\"rc={rc} out={out!r} err={err[-200:]}\")\n" +
+        "    if cu is not None:\n" +
+        "        rc, out, err = _simulate(os.path.join(tmpdir, \"demo.cu\"))\n" +
+        "        check(\"n2_simulated\", rc == 0 and out == DEMO_EXPECTED,\n" +
+        "              f\"rc={rc} out={out!r} err={err[-200:]}\")\n" +
+        "\n" +
+        "    # ---- n=64 and n=256: bit-exact vs the Python f64 reference ----\n" +
+        "    for n, seed in ((64, 12345), (256, 999)):\n" +
+        "        prog = _gen_matmul_prog(n, seed)\n" +
+        "        path = _write_prog(tmpdir, f\"matmul_{n}\", prog)\n" +
+        "        a = _lcg_values(n * n, seed)\n" +
+        "        b = _lcg_values(n * n, seed + 7)\n" +
+        "        ref = _py_matmul(a, b, n)\n" +
+        "        ref17 = \"\".join(f\"{v:.17g}\\n\" for v in ref)\n" +
+        "        ref6 = \"\".join(f\"{v:.6g}\\n\" for v in ref)\n" +
+        "        cu_n, err = _emit(path, os.path.join(tmpdir, f\"matmul_{n}.cu\"))\n" +
+        "        check(f\"n{n}_emit_ok\", cu_n is not None,\n" +
+        "              err[-300:] if err else \"\")\n" +
+        "        if cu_n is not None:\n" +
+        "            rc, out, err = _simulate(\n" +
+        "                os.path.join(tmpdir, f\"matmul_{n}.cu\"))\n" +
+        "            check(f\"n{n}_simulated_bitexact\", rc == 0 and out == ref17,\n" +
+        "                  f\"rc={rc} len(out)={len(out)} len(ref)={len(ref17)} err={err[-200:]}\")\n" +
+        "        rc, out, err = _native_run(path)\n" +
+        "        check(f\"n{n}_native_6g\", rc == 0 and out == ref6,\n" +
+        "              f\"rc={rc} len(out)={len(out)} len(ref)={len(ref6)} err={err[-200:]}\")\n" +
+        "\n" +
+        "    # ---- named errors for every rejected construct ----\n" +
+        "    for name, prog, substr in NEG_CASES:\n" +
+        "        path = _write_prog(tmpdir, name, prog)\n" +
+        "        _clear_cache()\n" +
+        "        r = _run([\"python3\", FORGE, \"--python\", \"check\", path])\n" +
+        "        check(name, r.returncode != 0 and substr in r.stderr,\n" +
+        "              f\"rc={r.returncode} stderr={r.stderr[-200:]!r}\")\n" +
+        "\n" +
+        "    # ---- hosted compiler cannot parse `parallel for` in v1 ----\n" +
+        "    # Force the hosted dispatch explicitly: the suite runs this\n" +
+        "    # test with QASIDA_COMPILER=python in the environment, and a\n" +
+        "    # bare `forge.py check` would then run the PYTHON compiler\n" +
+        "    # (which accepts `parallel for`) instead of the hosted one.\n" +
+        "    _clear_cache()\n" +
+        "    env = dict(os.environ)\n" +
+        "    env[\"QASIDA_COMPILER\"] = \"hosted\"\n" +
+        "    r = subprocess.run([\"python3\", FORGE, \"check\", DEMO], cwd=REPO,\n" +
+        "                       capture_output=True, text=True, env=env, check=False)\n" +
+        "    check(\"hosted_rejects_parallel_for\", r.returncode != 0,\n" +
+        "          f\"rc={r.returncode} (hosted must fail on parallel for in v1)\")\n" +
+        "\n" +
+        "    # ---- `build --target cuda` without nvcc: .cu written, named error ----\n" +
+        "    out_bin = os.path.join(tmpdir, \"demo_gpu\")\n" +
+        "    _clear_cache()\n" +
+        "    r = _run([\"python3\", FORGE, \"--python\", \"build\", \"--target\", \"cuda\",\n" +
+        "              DEMO, \"-o\", out_bin])\n" +
+        "    check(\"build_cuda_no_nvcc_rc\",\n" +
+        "          r.returncode != 0 and \"nvcc not found\" in r.stderr,\n" +
+        "          f\"rc={r.returncode} stderr={r.stderr[-200:]!r}\")\n" +
+        "    cu_written = False\n" +
+        "    if os.path.exists(out_bin + \".cu\"):\n" +
+        "        with open(out_bin + \".cu\", encoding=\"utf-8\") as cf:\n" +
+        "            cu_written = \"__forge_kernel_0\" in cf.read()\n" +
+        "    check(\"build_cuda_no_nvcc_cu_written\", cu_written)\n" +
+        "\n" +
+        "    # ---- fmt round-trip: `parallel for` survives the formatter ----\n" +
+        "    fmt_copy = os.path.join(tmpdir, \"demo_fmt.fg\")\n" +
+        "    with open(DEMO) as f:\n" +
+        "        src = f.read()\n" +
+        "    with open(fmt_copy, \"w\") as f:\n" +
+        "        f.write(src)\n" +
+        "    _clear_cache()\n" +
+        "    r = _run([\"python3\", FORGE, \"--python\", \"fmt\", fmt_copy])\n" +
+        "    with open(fmt_copy) as f:\n" +
+        "        formatted = f.read()\n" +
+        "    check(\"fmt_keeps_parallel_for\",\n" +
+        "          r.returncode == 0 and \"parallel for idx in\" in formatted,\n" +
+        "          f\"rc={r.returncode}\")\n" +
+        "\n" +
+        "    check(\"probe completed\", True)\n" +
+        "    print(f\"probe-checks-total {total}\")\n" +
+        "    return 1 if failures else 0\n" +
+        "\n" +
+        "\n" +
+        "if __name__ == \"__main__\":\n" +
+        "    sys.exit(main())\n",
+        "",
+        [],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_gpu_matmul_v1() {
+        return 0;
+    }
+    return 1;
+}

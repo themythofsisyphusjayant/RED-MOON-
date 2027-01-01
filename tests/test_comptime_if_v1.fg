@@ -1,0 +1,382 @@
+// Top-500 #70: comptime if conditional compilation (both compilers; big32/wasm/check --target/fmt; big32 model check skipped as environment when the model is absent).
+//
+// Converted from tests/test_comptime_if_v1.py (603 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_comptime_if_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_comptime_if_v1() -> bool {
+    return mt_run_bespoke33(
+        "comptime_if_v1", 2,
+        "",
+        "",
+        [
+"1 native-taken branch",
+"2 big32-predicate else-branch",
+"3 mode predicate (safe)",
+"4 negated debug predicate",
+"5 freestanding else-branch (hosted)",
+"6 && combo",
+"7 || combo",
+"8 chained else comptime if",
+"9 else-less false does nothing",
+"10 nesting: outer native, inner big32-else",
+"11 nesting: outer discarded, inner skipped",
+"12 let in taken branch used after it",
+"13 defer in taken branch runs",
+"14 return in taken branch ends the function",
+"15 arch predicate",
+"16 os predicate",
+"17 comptime stays a plain identifier (p12)",
+"18 comptime if inside a for loop",
+"19 generic function with comptime if",
+"20 parenthesised negation",
+"21 mode fast else-branch under safe mode",
+"22 negative control: discarded branch with unknown call and type error checks clean"
+],
+        [
+"fn main() -> int {\n" +
+        "  comptime if target == \"native\" {\n" +
+        "    println(\"native\");\n" +
+        "  } else {\n" +
+        "    println(\"other\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  comptime if target == \"big32\" {\n" +
+        "    println(\"big32\");\n" +
+        "  } else {\n" +
+        "    println(\"not big32\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  comptime if mode == \"safe\" {\n" +
+        "    println(\"safe\");\n" +
+        "  } else {\n" +
+        "    println(\"fast\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  comptime if !debug {\n" +
+        "    println(\"not debug\");\n" +
+        "  } else {\n" +
+        "    println(\"debug\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  comptime if freestanding {\n" +
+        "    println(\"freestanding\");\n" +
+        "  } else {\n" +
+        "    println(\"hosted\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  comptime if target == \"native\" && !debug {\n" +
+        "    println(\"yes\");\n" +
+        "  } else {\n" +
+        "    println(\"no\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  comptime if target == \"big32\" || mode == \"safe\" {\n" +
+        "    println(\"yes\");\n" +
+        "  } else {\n" +
+        "    println(\"no\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  comptime if target == \"big32\" {\n" +
+        "    println(\"big32\");\n" +
+        "  } else comptime if target == \"wasm\" {\n" +
+        "    println(\"wasm\");\n" +
+        "  } else {\n" +
+        "    println(\"native\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  comptime if target == \"big32\" {\n" +
+        "    println(\"big32\");\n" +
+        "  }\n" +
+        "  println(\"done\");\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  comptime if target == \"native\" {\n" +
+        "    comptime if target == \"big32\" {\n" +
+        "      println(\"inner big32\");\n" +
+        "    } else {\n" +
+        "      println(\"inner else\");\n" +
+        "    }\n" +
+        "  } else {\n" +
+        "    println(\"outer else\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  comptime if target == \"big32\" {\n" +
+        "    comptime if target == \"native\" {\n" +
+        "      println(\"inner native\");\n" +
+        "    } else {\n" +
+        "      println(\"inner else\");\n" +
+        "    }\n" +
+        "  } else {\n" +
+        "    println(\"after\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  comptime if target == \"native\" {\n" +
+        "    let v: int = 7;\n" +
+        "  }\n" +
+        "  println(v);\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn cleanup() -> void {\n" +
+        "  println(\"cleaned\");\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "  comptime if target == \"native\" {\n" +
+        "    defer cleanup();\n" +
+        "  }\n" +
+        "  println(\"body\");\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  comptime if target == \"native\" {\n" +
+        "    println(\"early\");\n" +
+        "    return 0;\n" +
+        "  }\n" +
+        "  println(\"late\");\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  comptime if arch == \"x86_64\" {\n" +
+        "    println(\"x86\");\n" +
+        "  } else {\n" +
+        "    println(\"other arch\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  comptime if os == \"linux\" {\n" +
+        "    println(\"linux\");\n" +
+        "  } else {\n" +
+        "    println(\"other os\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  let comptime: int = 3;\n" +
+        "  println(comptime);\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  for i in 0..3 {\n" +
+        "    comptime if target == \"native\" {\n" +
+        "      println(i);\n" +
+        "    }\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn pick<T>(v: T) -> int {\n" +
+        "  comptime if target == \"native\" {\n" +
+        "    return 1;\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "  println(pick(5));\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  comptime if !(target == \"big32\") {\n" +
+        "    println(\"yes\");\n" +
+        "  } else {\n" +
+        "    println(\"no\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  comptime if mode == \"fast\" {\n" +
+        "    println(\"fast\");\n" +
+        "  } else {\n" +
+        "    println(\"safe\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n",
+"fn main() -> int {\n" +
+        "  comptime if target == \"big32\" {\n" +
+        "    nosuchfn();\n" +
+        "    let x: int = \"wrong\";\n" +
+        "  }\n" +
+        "  println(\"ok\");\n" +
+        "  return 0;\n" +
+        "}\n"
+],
+        [
+"native\n",
+"not big32\n",
+"safe\n",
+"not debug\n",
+"hosted\n",
+"yes\n",
+"yes\n",
+"native\n",
+"done\n",
+"inner else\n",
+"after\n",
+"7\n",
+"body\n" +
+        "cleaned\n",
+"early\n",
+"x86\n",
+"linux\n",
+"3\n",
+"0\n" +
+        "1\n" +
+        "2\n",
+"1\n",
+"yes\n",
+"safe\n",
+"ok\n"
+],
+        "E1 unknown predicate|MTITEM|E2 unknown target value|MTITEM|E3 non-predicate condition|MTITEM|E4 call as condition|MTITEM|E5 top-level comptime if|MTITEM|E6 name declared only in discarded branch used after it|MTITEM|E7 type error in TAKEN branch|MTITEM|E8 unknown arch value|MTITEM|E9 debug takes no value|MTITEM|E10 valued predicate needs a comparison|MTSEP|fn main() -> int {\n" +
+        "  comptime if feature == \"x\" {\n" +
+        "    println(\"x\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTITEM|fn main() -> int {\n" +
+        "  comptime if target == \"windows\" {\n" +
+        "    println(\"win\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTITEM|fn main() -> int {\n" +
+        "  comptime if true {\n" +
+        "    println(\"yes\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTITEM|fn main() -> int {\n" +
+        "  comptime if foo() {\n" +
+        "    println(\"yes\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTITEM|comptime if target == \"native\" {\n" +
+        "  println(\"top\");\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTITEM|fn main() -> int {\n" +
+        "  comptime if target == \"big32\" {\n" +
+        "    let v: int = 7;\n" +
+        "  }\n" +
+        "  println(v);\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTITEM|fn main() -> int {\n" +
+        "  comptime if target == \"native\" {\n" +
+        "    let x: int = \"wrong\";\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTITEM|fn main() -> int {\n" +
+        "  comptime if arch == \"arm64\" {\n" +
+        "    println(\"arm\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTITEM|fn main() -> int {\n" +
+        "  comptime if debug == true {\n" +
+        "    println(\"debug\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTITEM|fn main() -> int {\n" +
+        "  comptime if target {\n" +
+        "    println(\"yes\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTSEP|unknown predicate 'feature'|MTITEM|is not a target|MTITEM|needs a target predicate|MTITEM|unknown predicate 'foo'|MTITEM|only allowed inside functions in v1|MTITEM|undefined variable 'v'|MTITEM|declared int but initialised with str|MTITEM|is not an architecture|MTITEM|takes no value|MTITEM|needs a comparison|MTSEP|fn work() -> void {\n" +
+        "  println(\"work\");\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "  comptime if target == \"native\" {\n" +
+        "    spawn work();\n" +
+        "  } else {\n" +
+        "    println(\"b32\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTSEP|fn work() -> void {\n" +
+        "  println(\"work\");\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "  comptime if target == \"big32\" {\n" +
+        "    spawn work();\n" +
+        "  } else {\n" +
+        "    println(\"b32\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTSEP|struct Point { x: int, y: int }\n" +
+        "fn main() -> int {\n" +
+        "  comptime if target == \"wasm\" {\n" +
+        "    println(\"wasm\");\n" +
+        "  } else {\n" +
+        "    let p: Point = Point { x: 1, y: 2 };\n" +
+        "    println(p.x);\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTSEP|fn main() -> int {\n" +
+        "  comptime if target == \"big32\" {\n" +
+        "    nosuchfn();\n" +
+        "    let x: int = \"wrong\";\n" +
+        "  }\n" +
+        "  println(\"ok\");\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTSEP|fn main() -> int {\n" +
+        "  comptime if target==\"native\" {\n" +
+        "    println(\"native\");\n" +
+        "  } else {\n" +
+        "    println(\"other\");\n" +
+        "  }\n" +
+        "  return 0;\n" +
+        "}\n" +
+        "|MTSEP|fn main() -> int {\n" +
+        "    comptime if target == \"native\" {\n" +
+        "        println(\"native\");\n" +
+        "    } else {\n" +
+        "        println(\"other\");\n" +
+        "    }\n" +
+        "    return 0;\n" +
+        "}\n");
+}
+
+fn main() -> int {
+    if test_comptime_if_v1() {
+        return 0;
+    }
+    return 1;
+}

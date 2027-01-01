@@ -640,10 +640,26 @@ class CheckerStmtMixin:
 
 
     def _check_for(self, stmt):
-        # Iterating a pinned array reads its elements without
-        # moving the array itself (pin v1: a read-only
-        # observation, like len).
-        at = self._check_observed(stmt.expr)
+        # Freestanding: `for v in range(n)` is a counted loop on
+        # every backend (big32 codegen and the native freestanding
+        # codegen both lower it without materialising the [int]
+        # range() would return), so it must not trip the heap
+        # gate. Only the bound is checked; a range() value used
+        # anywhere else is still heap-backed and rejected.
+        if (self.freestanding and isinstance(stmt.expr, A.Call)
+                and stmt.expr.name == "range"
+                and "range" not in self.funcs):
+            if (len(stmt.expr.args) != 1
+                    or self.check_expr(stmt.expr.args[0]) != "int"):
+                raise ForgeError(
+                    "range() takes exactly one int argument",
+                    stmt.expr.line, stmt.expr.col)
+            at = "range"
+        else:
+            # Iterating a pinned array reads its elements without
+            # moving the array itself (pin v1: a read-only
+            # observation, like len).
+            at = self._check_observed(stmt.expr)
         if at == "range":
             et = "int"
         else:

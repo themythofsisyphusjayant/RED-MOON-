@@ -11571,17 +11571,28 @@ fn cg_gen_stmt(mut g0: HCodegen, mut st: Node, ret_type: str) -> HCodegen {
             end_label = "__forge_end" + qasida_itoa(n);
             cont_label = "__forge_cont" + qasida_itoa(n);
         }
-        if at == "range" {
+        // Freestanding `for v in range(n)`: counted loop, no
+        // heap array (the checker admits exactly this shape;
+        // codegen_stmt._gen_for).
+        let fs_range: bool = g.freestanding && iter.kind == 35 && iter.name == "range" && len(iter.kids) == 1;
+        if at == "range" || fs_range {
             push(g.local_names, st.name);
             push(g.local_types, "int");
             let n: int = g.arr_counter;
             g.arr_counter = g.arr_counter + 1;
             let rng: str = "__forge_rng" + qasida_itoa(n);
-            let iout: CGExpr = cg_gen_expr(g, iter);
+            let mut iout: CGExpr = cg_gen_expr(g, iter);
+            if fs_range {
+                iout = cg_gen_expr(g, iter.kids[0]);
+            }
             g = iout.g;
             g = cg_emit(g, "{");
             g.indent = g.indent + 1;
-            g = cg_emit(g, "ForgeRange " + rng + " = " + iout.code + ";");
+            if fs_range {
+                g = cg_emit(g, "ForgeRange " + rng + " = { .start = 0, .end = " + iout.code + " };");
+            } else {
+                g = cg_emit(g, "ForgeRange " + rng + " = " + iout.code + ";");
+            }
             g = cg_emit(g, "for (long long " + st.name + " = " + rng + ".start; " + st.name + " < " + rng + ".end; " + st.name + "++) {");
             g.indent = g.indent + 1;
             g = cg_push_owned_frame(g);
@@ -13850,7 +13861,14 @@ fn cg_generate(mut g0: HCodegen, mut prog: Node) -> str {
         if n.kind == 2 && n.name != "main" {
             let sp: [str] = split_tparams(n.name);
             if sp[1] == "" {
-                if n.bval {
+                if n.bval && (n.name == "accept4" || n.name == "fcntl64") {
+                    // The runtime header already declares these
+                    // (sys/socket.h under _GNU_SOURCE, fcntl.h)
+                    // with prototypes the int-mapped extern
+                    // signature cannot match; redeclaring them is
+                    // a conflicting-types error (codegen.py
+                    // _emit_func_prototypes).
+                } else if n.bval {
                     g = cg_emit(g, cg_c_sig_extern(g, n) + ";");
                 } else {
                     g = cg_emit(g, cg_c_sig(g, n) + ";");

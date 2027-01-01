@@ -1,0 +1,152 @@
+// Top-500 async batch A: async/await desugar, asyncrt demos under both compilers, named rejections, fmt idempotence, ASan native demos.
+//
+// Converted from tests/test_async_batch_v1.py (221 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_async_batch_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_async_batch_v1() -> bool {
+    return mt_run_bespoke33(
+        "async_batch_v1", 1,
+        "import \"asyncrt.fg\";\n" +
+        "async fn leaf(n: int) -> int {\n" +
+        "    return n + 1;\n" +
+        "}\n" +
+        "async fn mid(n: int) -> int {\n" +
+        "    let mut x: int = 0;\n" +
+        "    x = await leaf(n);\n" +
+        "    await aw_sleep(1);\n" +
+        "    return x * 2;\n" +
+        "}\n" +
+        "async fn top(n: int) -> int {\n" +
+        "    return await mid(n);\n" +
+        "}\n" +
+        "async fn flag() -> bool {\n" +
+        "    let b: bool = await inner_flag();\n" +
+        "    return b;\n" +
+        "}\n" +
+        "async fn inner_flag() -> bool {\n" +
+        "    return true;\n" +
+        "}\n" +
+        "fn main() {\n" +
+        "    let g: Generator<int> = top(5);\n" +
+        "    let mut o: Option<int> = top_next(g);\n" +
+        "    let mut last: int = 0;\n" +
+        "    while o.present {\n" +
+        "        last = o.value;\n" +
+        "        o = top_next(g);\n" +
+        "    }\n" +
+        "    println(last);\n" +
+        "    let g2: Generator<bool> = flag();\n" +
+        "    let mut o2: Option<bool> = flag_next(g2);\n" +
+        "    let mut last2: bool = false;\n" +
+        "    while o2.present {\n" +
+        "        last2 = o2.value;\n" +
+        "        o2 = flag_next(g2);\n" +
+        "    }\n" +
+        "    println(last2);\n" +
+        "    let async: int = 7;\n" +
+        "    let await: int = 8;\n" +
+        "    println(async + await);\n" +
+        "}\n",
+        "12\n" +
+        "true\n" +
+        "15\n",
+        [
+"async_await_demo",
+"async_iter_demo",
+"nonblocking_io_demo",
+"coroutine_cancel_demo",
+"async_signal_demo",
+"async_trait_demo",
+"green_threads_demo",
+"io_multiplex_demo",
+"async_http_demo"
+],
+        [
+"import \"asyncrt.fg\";\n" +
+        "async fn f() -> int { return 1; }\n" +
+        "fn main() { let x: int = await f(); println(x); }\n",
+"import \"asyncrt.fg\";\n" +
+        "async fn f() -> int { yield 1; return 2; }\n" +
+        "fn main() { println(1); }\n",
+"import \"asyncrt.fg\";\n" +
+        "async fn f() -> float { return 1.5; }\n" +
+        "fn main() { println(1); }\n",
+"import \"asyncrt.fg\";\n" +
+        "async fn f<T>(x: T) -> int { return 1; }\n" +
+        "fn main() { println(1); }\n"
+],
+        [
+"fetch start\n" +
+        "fetch resumed\n" +
+        "42\n" +
+        "hi!\n",
+"0\n" +
+        "3\n" +
+        "6\n" +
+        "18\n" +
+        "pending\n" +
+        "10\n" +
+        "20\n",
+"-1\n" +
+        "/ping\n" +
+        "true\n" +
+        "file-ready\n" +
+        "pong\n" +
+        "0\n",
+"false\n" +
+        "1\n" +
+        "true\n" +
+        "cancelled\n",
+"true\n" +
+        "0\n" +
+        "0\n" +
+        "0\n" +
+        "1\n" +
+        "110\n" +
+        "1\n" +
+        "shutdown clean\n",
+"job\n" +
+        "13\n",
+"a 1\n" +
+        "b 1\n" +
+        "a 2\n" +
+        "b 2\n" +
+        "a 3\n" +
+        "5\n" +
+        "2\n",
+"true\n" +
+        "-1\n" +
+        "-1\n" +
+        "/a\n" +
+        "/b\n" +
+        "A\n" +
+        "B\n" +
+        "0\n" +
+        "0\n" +
+        "0\n",
+"/hello 1\n" +
+        "/health 2\n" +
+        "/missing -1\n" +
+        "hello async\n" +
+        "ok\n" +
+        "not found\n" +
+        "0\n"
+],
+        "await outside async|MTITEM|yield inside async|MTITEM|async float return|MTITEM|generic async fn|MTSEP|await is only allowed inside an async function in v1|MTITEM|yield is not allowed inside an async function in v1|MTITEM|must declare a return type of int, str, or bool in v1|MTITEM|cannot be generic in v1");
+}
+
+fn main() -> int {
+    if test_async_batch_v1() {
+        return 0;
+    }
+    return 1;
+}

@@ -10282,10 +10282,26 @@ fn check_stmt(mut c0: HChecker, mut n: Node) -> HChecker {
         // For: iterating a pinned array reads its elements without
         // moving the array itself (read-only observation). A
         // readonly view iterates like the array it views.
-        c.pinned_observe = c.pinned_observe + 1;
-        let r: COut = check_expr(c, n.kids[0]);
-        c = r.c;
-        c.pinned_observe = c.pinned_observe - 1;
+        // Freestanding `for v in range(n)` is a counted loop on
+        // every backend, so it must not trip the heap gate; only
+        // the bound is checked (Python checker_stmt._check_for).
+        let mut r: COut = COut { c: c, typ: "range" };
+        if c.freestanding && n.kids[0].kind == 35 && n.kids[0].name == "range" && func_sig(c, "range") == "" {
+            if len(n.kids[0].kids) != 1 {
+                fail_at(n.kids[0].line, n.kids[0].col, "range() takes exactly one int argument");
+            }
+            let bound: COut = check_expr(c, n.kids[0].kids[0]);
+            c = bound.c;
+            if bound.typ != "int" {
+                fail_at(n.kids[0].line, n.kids[0].col, "range() takes exactly one int argument");
+            }
+            r = COut { c: c, typ: "range" };
+        } else {
+            c.pinned_observe = c.pinned_observe + 1;
+            r = check_expr(c, n.kids[0]);
+            c = r.c;
+            c.pinned_observe = c.pinned_observe - 1;
+        }
         let mut it_typ: str = r.typ;
         if is_readonly(it_typ) {
             it_typ = readonly_inner(it_typ);
