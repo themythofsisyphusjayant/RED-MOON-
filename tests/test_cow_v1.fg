@@ -1,0 +1,34 @@
+// Top-500 #28: copy-on-write arrays v1 (opt-in Cow; demo, fmt).
+//
+// Converted from tests/test_cow_v1.py (60 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_cow_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_cow_v1() -> bool {
+    return mt_run_bespoke31(
+        "cow_v1", 0,
+        "",
+        "1\n" +
+        "99\n" +
+        "2\n" +
+        "77\n",
+        [],
+        [],
+        [],
+        "examples/cow_demo.fg|MTSEP|forge_lang/stdlib/cow.fg");
+}
+
+fn main() -> int {
+    if test_cow_v1() {
+        return 0;
+    }
+    return 1;
+}

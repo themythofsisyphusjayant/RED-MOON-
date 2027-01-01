@@ -1,0 +1,91 @@
+// Perf-small slice: weak-sync fast path semantics, lazy cli imports, incremental diagnostics cache, safe-mode traps.
+//
+// Converted from tests/test_perf_weak_sync_v1.py (192 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_perf_weak_sync_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_perf_weak_sync_v1() -> bool {
+    return mt_run_bespoke31(
+        "perf_weak_sync_v1", 2,
+        "\n" +
+        "fn main() -> int {\n" +
+        "    let mut w: int = -1;\n" +
+        "    {\n" +
+        "        let mut a: [int] = [1, 2];\n" +
+        "        w = weak_new(a);\n" +
+        "        let w2: int = weak_new(a);\n" +
+        "        let mut i: int = 0;\n" +
+        "        while i < 1000 { push(a, i); i = i + 1; }\n" +
+        "        let up = weak_upgrade(w);\n" +
+        "        println(up.0);\n" +
+        "        println(len(up.1));\n" +
+        "        println(up.1[1001]);\n" +
+        "        let up2 = weak_upgrade(w2);\n" +
+        "        println(len(up2.1));\n" +
+        "    }\n" +
+        "    let dead = weak_upgrade(w);\n" +
+        "    println(dead.0);\n" +
+        "    println(len(dead.1));\n" +
+        "    {\n" +
+        "        let mut b: [int] = [42];\n" +
+        "        let w3: int = weak_new(b);\n" +
+        "        push(b, 43);\n" +
+        "        let up3 = weak_upgrade(w3);\n" +
+        "        println(up3.0);\n" +
+        "        println(up3.1[1]);\n" +
+        "    }\n" +
+        "    let mut c: [int] = [];\n" +
+        "    let mut j: int = 0;\n" +
+        "    while j < 10000 { push(c, j); j = j + 1; }\n" +
+        "    println(len(c));\n" +
+        "    println(c[9999]);\n" +
+        "    return 0;\n" +
+        "}\n",
+        "true\n" +
+        "1002\n" +
+        "999\n" +
+        "1002\n" +
+        "false\n" +
+        "0\n" +
+        "true\n" +
+        "43\n" +
+        "10000\n" +
+        "9999\n",
+        [],
+        [
+"\n" +
+        "fn main() -> int {\n" +
+        "    let mut xs: [int] = [];\n" +
+        "    let mut i: int = 0;\n" +
+        "    while i < 200000 { push(xs, i % 7); i = i + 1; }\n" +
+        "    let mut total: int = 0;\n" +
+        "    i = 0;\n" +
+        "    while i < len(xs) { total = total + xs[i]; i = i + 1; }\n" +
+        "    println(total);\n" +
+        "    return 0;\n" +
+        "}\n",
+"fn main() -> int { let a = [1, 2]; println(a[5]); return 0; }\n",
+"fn main() -> int { let z: int = 0; println(10 / z); return 0; }\n"
+],
+        [
+"599994\n",
+"",
+""
+],
+        "");
+}
+
+fn main() -> int {
+    if test_perf_weak_sync_v1() {
+        return 0;
+    }
+    return 1;
+}

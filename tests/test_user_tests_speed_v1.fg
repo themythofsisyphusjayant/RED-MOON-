@@ -1,0 +1,58 @@
+// qasida test verification speed: shrink boundary, harness cache reuse, shipped tools, replay, parallel batches.
+//
+// Converted from tests/test_user_tests_speed_v1.py (232 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_user_tests_speed_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_user_tests_speed_v1() -> bool {
+    return mt_run_bespoke31(
+        "user_tests_speed_v1", 3,
+        "fn test_ok() -> bool { return true; }\n" +
+        "fn prop_under_17(x: int) -> bool { return x < 17; }\n" +
+        "fn main() -> int { println(\"main\"); return 0; }\n",
+        "",
+        [],
+        [],
+        [],
+        "qasida-replay:v1:seed=17:count=200:lo=0:hi=1000:minimal=17|MTSEP|fn prop_under_neg(x: int) -> bool { return x < 0 - 33; }\n" +
+        "|MTSEP|fn test_a() -> bool {\n" +
+        "    let start: int = clock_micros();\n" +
+        "    let mut i: int = 0;\n" +
+        "    while clock_micros() - start < 2000000 { i = i + 1; }\n" +
+        "    return i > 0;\n" +
+        "}\n" +
+        "fn test_b() -> bool {\n" +
+        "    let start: int = clock_micros();\n" +
+        "    let mut i: int = 0;\n" +
+        "    while clock_micros() - start < 2000000 { i = i + 1; }\n" +
+        "    return i > 0;\n" +
+        "}\n" +
+        "fn test_c() -> bool {\n" +
+        "    let start: int = clock_micros();\n" +
+        "    let mut i: int = 0;\n" +
+        "    while clock_micros() - start < 2000000 { i = i + 1; }\n" +
+        "    return i > 0;\n" +
+        "}\n" +
+        "fn test_d() -> bool {\n" +
+        "    let start: int = clock_micros();\n" +
+        "    let mut i: int = 0;\n" +
+        "    while clock_micros() - start < 2000000 { i = i + 1; }\n" +
+        "    return i > 0;\n" +
+        "}\n" +
+        "fn prop_under_17(x: int) -> bool { return x < 17; }\n");
+}
+
+fn main() -> int {
+    if test_user_tests_speed_v1() {
+        return 0;
+    }
+    return 1;
+}

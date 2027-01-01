@@ -8,6 +8,23 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Test migration batch 31: cow_v1, runtime_c_v1,
+  perf_weak_sync_v1, user_tests_speed_v1, tailcall_v1 and
+  ai_formats_v1 are Qasida-only (1,734 Python lines deleted,
+  7 test_*.py remain). tailcall's stale negative control is
+  fixed: since the big-stack main landed, the RLIMIT_STACK
+  pin constrained nothing and non-tail recursion at 10M
+  completed in both compilers; depth/negative/F6 binaries
+  now build through a PATH cc shim adding
+  -DFORGE_MAIN_STACK_BYTES=1048576, so tail shapes still
+  complete at 10M under a 64 KB RLIMIT with a 1 MB main
+  stack and the non-tail control overflows again (readable
+  stack-overflow exit instead of SIGSEGV). ai_formats'
+  read-only mmap_set check reports skipped-as-root when
+  euid is 0 (a 0o444 file is still writable for root); CI
+  non-root executes the assert as written. No compiler
+  change; hosted compiler and shipped tools untouched.
+
 - Test migration batch 30: extension_v1, operator_overload_v1,
   struct_embedding_v1, inline_asm_v1, errcode_v1, tool_cache_v1,
   noheap_freestanding_v1 and stackusage_v1 are Qasida-only

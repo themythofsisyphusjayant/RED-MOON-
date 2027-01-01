@@ -1,0 +1,463 @@
+// Top-500 #78: tail-call guarantee (shallow, 10M depth under a 1 MB main stack, non-tail negative control, objdump, dump, backends).
+//
+// Converted from tests/test_tailcall_v1.py (571 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_tailcall_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_tailcall_v1() -> bool {
+    return mt_run_bespoke31(
+        "tailcall_v1", 4,
+        "",
+        "",
+        [
+"self_tail|safe",
+"mutual|safe",
+"fnvalue_entry|safe",
+"state_machine|safe",
+"match_arms|safe",
+"cross_fn|safe",
+"string_arg|safe",
+"nestedfn_tail|safe",
+"void_tail|safe",
+"frees_self|safe",
+"frees_arg|safe",
+"indirect_mutual|safe",
+"generic_tail|safe",
+"fast_mode|fast"
+],
+        [
+"fn count(n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    return count(n - 1, acc + 1);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(count(100, 0));\n" +
+        "    return 0;\n" +
+        "}\n",
+"fn is_even(n: int) -> bool {\n" +
+        "    if n == 0 { return true; }\n" +
+        "    return is_odd(n - 1);\n" +
+        "}\n" +
+        "fn is_odd(n: int) -> bool {\n" +
+        "    if n == 0 { return false; }\n" +
+        "    return is_even(n - 1);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    if is_even(100) { println(\"even\"); } else { println(\"odd\"); }\n" +
+        "    return 0;\n" +
+        "}\n",
+"fn count(n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    return count(n - 1, acc + 1);\n" +
+        "}\n" +
+        "fn apply(f: fn(int, int) -> int, n: int, acc: int) -> int {\n" +
+        "    return f(n, acc);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(apply(count, 100, 0));\n" +
+        "    return 0;\n" +
+        "}\n",
+"fn idle(steps: int) -> int {\n" +
+        "    if steps <= 0 { return 0; }\n" +
+        "    return work(steps - 1);\n" +
+        "}\n" +
+        "fn work(steps: int) -> int {\n" +
+        "    if steps <= 0 { return 1; }\n" +
+        "    return done(steps - 1);\n" +
+        "}\n" +
+        "fn done(steps: int) -> int {\n" +
+        "    if steps <= 0 { return 2; }\n" +
+        "    return idle(steps - 1);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(idle(10));\n" +
+        "    return 0;\n" +
+        "}\n",
+"enum State { A, B, C }\n" +
+        "fn step(s: State, n: int) -> int {\n" +
+        "    if n <= 0 {\n" +
+        "        match s {\n" +
+        "            A => { return 0; }\n" +
+        "            B => { return 1; }\n" +
+        "            _ => { return 2; }\n" +
+        "        }\n" +
+        "        return -1;\n" +
+        "    }\n" +
+        "    match s {\n" +
+        "        A => { return step(B, n - 1); }\n" +
+        "        B => { return step(C, n - 1); }\n" +
+        "        _ => { return step(A, n - 1); }\n" +
+        "    }\n" +
+        "    return -1;\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(step(A, 10));\n" +
+        "    return 0;\n" +
+        "}\n",
+"fn count(n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    return count(n - 1, acc + 1);\n" +
+        "}\n" +
+        "fn start(n: int) -> int {\n" +
+        "    return count(n, 0);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(start(100));\n" +
+        "    return 0;\n" +
+        "}\n",
+"fn repeat(s: str, n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    return repeat(s, n - 1, acc + len(s));\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(repeat(\"abc\", 100, 0));\n" +
+        "    return 0;\n" +
+        "}\n",
+"fn count(n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    return count(n - 1, acc + 1);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    fn step(m: int) -> int {\n" +
+        "        return count(m, 0);\n" +
+        "    }\n" +
+        "    println(step(100));\n" +
+        "    return 0;\n" +
+        "}\n",
+"fn tick(n: int) -> void {\n" +
+        "    if n <= 0 { return; }\n" +
+        "    tick(n - 1);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    tick(100);\n" +
+        "    println(\"done\");\n" +
+        "    return 0;\n" +
+        "}\n",
+"fn count(n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    let s: str = \"abc\";\n" +
+        "    return count(n - 1, acc + len(s));\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(count(100, 0));\n" +
+        "    return 0;\n" +
+        "}\n",
+"fn repeat(s: str, n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    return repeat(s, n - 1, acc + len(s));\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(repeat(\"abc\", 100, 0));\n" +
+        "    return 0;\n" +
+        "}\n",
+"fn even(n: int) -> str {\n" +
+        "    if n == 0 { return \"even\"; }\n" +
+        "    let f: fn(int) -> str = odd;\n" +
+        "    return f(n - 1);\n" +
+        "}\n" +
+        "fn odd(n: int) -> str {\n" +
+        "    if n == 0 { return \"odd\"; }\n" +
+        "    let f: fn(int) -> str = even;\n" +
+        "    return f(n - 1);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(even(100));\n" +
+        "    return 0;\n" +
+        "}\n",
+"fn gtail<T>(n: int, acc: int, x: T) -> int {\n" +
+        "    if n <= 0 {\n" +
+        "        return acc;\n" +
+        "    }\n" +
+        "    let s: str = \"abc\";\n" +
+        "    return gtail(n - 1, acc + len(s), x);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(gtail(100, 0, \"seed\"));\n" +
+        "    return 0;\n" +
+        "}\n",
+"fn count(n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    return count(n - 1, acc + 1);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(count(100, 0));\n" +
+        "    return 0;\n" +
+        "}\n"
+],
+        [
+"100\n",
+"even\n",
+"100\n",
+"1\n",
+"1\n",
+"100\n",
+"300\n",
+"100\n",
+"done\n",
+"300\n",
+"300\n",
+"even\n",
+"300\n",
+"100\n"
+],
+        "self_tail|MTPART|safe|MTPART|10000000\n" +
+        "|MTPART|fn count(n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    return count(n - 1, acc + 1);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(count(10000000, 0));\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "|MTITEM|mutual|MTPART|safe|MTPART|even\n" +
+        "|MTPART|fn is_even(n: int) -> bool {\n" +
+        "    if n == 0 { return true; }\n" +
+        "    return is_odd(n - 1);\n" +
+        "}\n" +
+        "fn is_odd(n: int) -> bool {\n" +
+        "    if n == 0 { return false; }\n" +
+        "    return is_even(n - 1);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    if is_even(10000000) { println(\"even\"); } else { println(\"odd\"); }\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "|MTITEM|fnvalue_entry|MTPART|safe|MTPART|10000000\n" +
+        "|MTPART|fn count(n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    return count(n - 1, acc + 1);\n" +
+        "}\n" +
+        "fn apply(f: fn(int, int) -> int, n: int, acc: int) -> int {\n" +
+        "    return f(n, acc);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(apply(count, 10000000, 0));\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "|MTITEM|state_machine|MTPART|safe|MTPART|1\n" +
+        "|MTPART|fn idle(steps: int) -> int {\n" +
+        "    if steps <= 0 { return 0; }\n" +
+        "    return work(steps - 1);\n" +
+        "}\n" +
+        "fn work(steps: int) -> int {\n" +
+        "    if steps <= 0 { return 1; }\n" +
+        "    return done(steps - 1);\n" +
+        "}\n" +
+        "fn done(steps: int) -> int {\n" +
+        "    if steps <= 0 { return 2; }\n" +
+        "    return idle(steps - 1);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(idle(10000000));\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "|MTITEM|match_arms|MTPART|safe|MTPART|1\n" +
+        "|MTPART|enum State { A, B, C }\n" +
+        "fn step(s: State, n: int) -> int {\n" +
+        "    if n <= 0 {\n" +
+        "        match s {\n" +
+        "            A => { return 0; }\n" +
+        "            B => { return 1; }\n" +
+        "            _ => { return 2; }\n" +
+        "        }\n" +
+        "        return -1;\n" +
+        "    }\n" +
+        "    match s {\n" +
+        "        A => { return step(B, n - 1); }\n" +
+        "        B => { return step(C, n - 1); }\n" +
+        "        _ => { return step(A, n - 1); }\n" +
+        "    }\n" +
+        "    return -1;\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(step(A, 10000000));\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "|MTITEM|cross_fn|MTPART|safe|MTPART|10000000\n" +
+        "|MTPART|fn count(n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    return count(n - 1, acc + 1);\n" +
+        "}\n" +
+        "fn start(n: int) -> int {\n" +
+        "    return count(n, 0);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(start(10000000));\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "|MTITEM|string_arg|MTPART|safe|MTPART|300000\n" +
+        "|MTPART|fn repeat(s: str, n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    return repeat(s, n - 1, acc + len(s));\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(repeat(\"abc\", 100000, 0));\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "|MTITEM|nestedfn_tail|MTPART|safe|MTPART|10000000\n" +
+        "|MTPART|fn count(n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    return count(n - 1, acc + 1);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    fn step(m: int) -> int {\n" +
+        "        return count(m, 0);\n" +
+        "    }\n" +
+        "    println(step(10000000));\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "|MTITEM|void_tail|MTPART|safe|MTPART|done\n" +
+        "|MTPART|fn tick(n: int) -> void {\n" +
+        "    if n <= 0 { return; }\n" +
+        "    tick(n - 1);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    tick(10000000);\n" +
+        "    println(\"done\");\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "|MTITEM|frees_self|MTPART|safe|MTPART|30000000\n" +
+        "|MTPART|fn count(n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    let s: str = \"abc\";\n" +
+        "    return count(n - 1, acc + len(s));\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(count(10000000, 0));\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "|MTITEM|frees_arg|MTPART|safe|MTPART|30000000\n" +
+        "|MTPART|fn repeat(s: str, n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    return repeat(s, n - 1, acc + len(s));\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(repeat(\"abc\", 10000000, 0));\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "|MTITEM|indirect_mutual|MTPART|safe|MTPART|even\n" +
+        "|MTPART|fn even(n: int) -> str {\n" +
+        "    if n == 0 { return \"even\"; }\n" +
+        "    let f: fn(int) -> str = odd;\n" +
+        "    return f(n - 1);\n" +
+        "}\n" +
+        "fn odd(n: int) -> str {\n" +
+        "    if n == 0 { return \"odd\"; }\n" +
+        "    let f: fn(int) -> str = even;\n" +
+        "    return f(n - 1);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(even(10000000));\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "|MTITEM|generic_tail|MTPART|safe|MTPART|30000000\n" +
+        "|MTPART|fn gtail<T>(n: int, acc: int, x: T) -> int {\n" +
+        "    if n <= 0 {\n" +
+        "        return acc;\n" +
+        "    }\n" +
+        "    let s: str = \"abc\";\n" +
+        "    return gtail(n - 1, acc + len(s), x);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(gtail(10000000, 0, \"seed\"));\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "|MTITEM|fast_mode|MTPART|fast|MTPART|10000000\n" +
+        "|MTPART|fn count(n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    return count(n - 1, acc + 1);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(count(10000000, 0));\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "|MTSEP|fn bad(n: int) -> int {\n" +
+        "    if n <= 0 { return 0; }\n" +
+        "    return 1 + bad(n - 1);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(bad(10000000));\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "|MTSEP|fn count(n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    return count(n - 1, acc + 1);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(count(10000000, 0));\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "|MTSEP|fn count(n: int, acc: int) -> int {\n" +
+        "    if n <= 0 {\n" +
+        "        return acc;\n" +
+        "    }\n" +
+        "    return count(n - 1, acc + 1);\n" +
+        "}\n" +
+        "fn bad(n: int) -> int {\n" +
+        "    if n <= 0 {\n" +
+        "        return 0;\n" +
+        "    }\n" +
+        "    return 1 + bad(n - 1);\n" +
+        "}\n" +
+        "fn helper() -> int {\n" +
+        "    return count(5, 0);\n" +
+        "}\n" +
+        "fn do_work() -> void {\n" +
+        "    count(5, 0);\n" +
+        "}\n" +
+        "enum Color { Red, Green }\n" +
+        "fn pick(c: Color) -> int {\n" +
+        "    match c {\n" +
+        "        Red => { return count(3, 0); }\n" +
+        "        Green => { return 7; }\n" +
+        "    }\n" +
+        "    return -1;\n" +
+        "}\n" +
+        "fn use_let() -> int {\n" +
+        "    let x: int = count(5, 0);\n" +
+        "    return x;\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(count(10, 0));\n" +
+        "    println(bad(3));\n" +
+        "    println(helper());\n" +
+        "    do_work();\n" +
+        "    println(pick(Red));\n" +
+        "    println(use_let());\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "|MTSEP|tail call: fn count 5:12 count\n" +
+        "tail call: fn helper 14:12 count\n" +
+        "tail call: fn do_work 17:5 count\n" +
+        "tail call: fn pick 22:25 count|MTSEP|big32_check|MTPART|big32|MTPART|fn count(n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    return count(n - 1, acc + 1);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(count(100, 0));\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "|MTITEM|wasm_check|MTPART|wasm|MTPART|fn count(n: int, acc: int) -> int {\n" +
+        "    if n <= 0 { return acc; }\n" +
+        "    return count(n - 1, acc + 1);\n" +
+        "}\n" +
+        "fn main() -> int {\n" +
+        "    println(count(100, 0));\n" +
+        "    return 0;\n" +
+        "}\n");
+}
+
+fn main() -> int {
+    if test_tailcall_v1() {
+        return 0;
+    }
+    return 1;
+}

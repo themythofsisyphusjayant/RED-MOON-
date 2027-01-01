@@ -1,0 +1,475 @@
+// Phase C AI inference: safetensors/GGUF loaders, json_schema_gen, native ai kernels, SLM mmap demo (probe; read-only mmap_set check skipped as root, asserted in CI).
+//
+// Converted from tests/test_ai_formats_v1.py (431 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_ai_formats_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_ai_formats_v1() -> bool {
+    return mt_run_bespoke31(
+        "ai_formats_v1", 5,
+        "#!/usr/bin/env python3\n" +
+        "\"\"\"Tests for Qasida Phase C AI inference components:\n" +
+        "  - forge_lang/stdlib/safetensors.fg (zero-copy mmap F32/F16/BF16 + bounds checks)\n" +
+        "  - forge_lang/stdlib/gguf.fg (GGUF v3 header, KV skipping, F32/F16/Q8_0/Q4_0)\n" +
+        "  - forge_lang/stdlib/json_schema_gen.fg (logit masking + JSON key/enum validation)\n" +
+        "  - forge_lang/runtime/ai_kernels.c (f32, Q8_0, Q4_0, RMSNorm, Softmax, SiLU, OpenBLAS)\n" +
+        "  - examples/slm_mmap_demo.fg (end-to-end single-binary SLM forward from mmap safetensors)\n" +
+        "\"\"\"\n" +
+        "\n" +
+        "import ctypes\n" +
+        "import json\n" +
+        "import math\n" +
+        "import os\n" +
+        "import struct\n" +
+        "import subprocess\n" +
+        "import sys\n" +
+        "import tempfile\n" +
+        "\n" +
+        "REPO = sys.argv[1]\n" +
+        "FORGE = os.path.join(REPO, \"forge.py\")\n" +
+        "AI_KERNELS_C = os.path.join(REPO, \"forge_lang\", \"runtime\", \"ai_kernels.c\")\n" +
+        "OPENBLAS_SO = \"/lib/x86_64-linux-gnu/libopenblas.so.0\"\n" +
+        "\n" +
+        "def check(name, cond, detail=\"\"):\n" +
+        "    print(name + \"\\t\" + str(bool(cond)) + \"\\t\" + str(detail).replace(\"\\t\", \" \").replace(\"\\n\", \" \"), flush=True)\n" +
+        "\n" +
+        "\n" +
+        "def _run(*cmd, cwd=REPO):\n" +
+        "    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)\n" +
+        "\n" +
+        "\n" +
+        "def _write_safetensors(path, tensors, metadata=None):\n" +
+        "    \"\"\"Write a real Hugging Face safetensors file from [(name, dtype, shape, raw_bytes)].\"\"\"\n" +
+        "    header = {}\n" +
+        "    if metadata:\n" +
+        "        header[\"__metadata__\"] = metadata\n" +
+        "    payload = bytearray()\n" +
+        "    for name, dtype, shape, raw in tensors:\n" +
+        "        start = len(payload)\n" +
+        "        payload.extend(raw)\n" +
+        "        header[name] = {\n" +
+        "            \"dtype\": dtype,\n" +
+        "            \"shape\": list(shape),\n" +
+        "            \"data_offsets\": [start, len(payload)],\n" +
+        "        }\n" +
+        "    hdr_bytes = json.dumps(header, separators=(\",\", \":\")).encode(\"utf-8\")\n" +
+        "    data = struct.pack(\"<Q\", len(hdr_bytes)) + hdr_bytes + bytes(payload)\n" +
+        "    with open(path, \"wb\") as f:\n" +
+        "        f.write(data)\n" +
+        "    return len(data)\n" +
+        "\n" +
+        "\n" +
+        "def _f32_to_bf16_u16(val):\n" +
+        "    bits = struct.unpack(\"<I\", struct.pack(\"<f\", val))[0]\n" +
+        "    return (bits >> 16) & 0xFFFF\n" +
+        "\n" +
+        "\n" +
+        "def _write_gguf_v3(path, q8_vals, q4_vals, f32_vals):\n" +
+        "    \"\"\"Write a real GGUF v3 file with metadata KVs and F32/Q8_0/Q4_0 tensors.\"\"\"\n" +
+        "    def gguf_str(s):\n" +
+        "        b = s.encode(\"utf-8\")\n" +
+        "        return struct.pack(\"<Q\", len(b)) + b\n" +
+        "\n" +
+        "    # Build Q8_0 block (scale f16 + 32 int8).\n" +
+        "    q8_scale = 0.25\n" +
+        "    q8_ints = [max(-127, min(127, round(v / q8_scale))) for v in q8_vals]\n" +
+        "    q8_raw = struct.pack(\"<e\", q8_scale) + bytes(q & 0xFF for q in q8_ints)\n" +
+        "    q8_expected = [q * q8_scale for q in q8_ints]\n" +
+        "\n" +
+        "    # Build Q4_0 block (scale f16 + 16 packed nibble bytes: lo=0..15, hi=16..31).\n" +
+        "    q4_scale = 0.5\n" +
+        "    q4_qs = [max(0, min(15, round(v / q4_scale) + 8)) for v in q4_vals]\n" +
+        "    q4_packed = bytes((q4_qs[i] & 0xF) | ((q4_qs[i + 16] & 0xF) << 4) for i in range(16))\n" +
+        "    q4_raw = struct.pack(\"<e\", q4_scale) + q4_packed\n" +
+        "    q4_expected = [(q - 8) * q4_scale for q in q4_qs]\n" +
+        "\n" +
+        "    f32_raw = struct.pack(f\"<{len(f32_vals)}f\", *f32_vals)\n" +
+        "\n" +
+        "    out = bytearray()\n" +
+        "    # Magic \"GGUF\", version 3, tensor_count=3, kv_count=3\n" +
+        "    out.extend(b\"GGUF\")\n" +
+        "    out.extend(struct.pack(\"<IQQ\", 3, 3, 3))\n" +
+        "    # KV 1: string metadata\n" +
+        "    out.extend(gguf_str(\"general.architecture\"))\n" +
+        "    out.extend(struct.pack(\"<I\", 8))  # STRING\n" +
+        "    out.extend(gguf_str(\"qasida-tiny\"))\n" +
+        "    # KV 2: u32 array metadata\n" +
+        "    out.extend(gguf_str(\"general.tags_len\"))\n" +
+        "    out.extend(struct.pack(\"<IIQ\", 9, 4, 2))  # ARRAY of UINT32, len 2\n" +
+        "    out.extend(struct.pack(\"<II\", 7, 9))\n" +
+        "    # KV 3: custom general.alignment = 64 (UINT32)\n" +
+        "    out.extend(gguf_str(\"general.alignment\"))\n" +
+        "    out.extend(struct.pack(\"<II\", 4, 64))\n" +
+        "\n" +
+        "    # Align data offsets within data blob.\n" +
+        "    off_f32 = 0\n" +
+        "    off_q8 = off_f32 + len(f32_raw)\n" +
+        "    off_q4 = off_q8 + len(q8_raw)\n" +
+        "\n" +
+        "    for name, n_elem, gtype, off in (\n" +
+        "        (\"w_f32\", len(f32_vals), 0, off_f32),\n" +
+        "        (\"w_q8\", 32, 8, off_q8),\n" +
+        "        (\"w_q4\", 32, 2, off_q4),\n" +
+        "    ):\n" +
+        "        out.extend(gguf_str(name))\n" +
+        "        out.extend(struct.pack(\"<IQ\", 1, n_elem))\n" +
+        "        out.extend(struct.pack(\"<IQ\", gtype, off))\n" +
+        "\n" +
+        "    rem = len(out) % 64\n" +
+        "    if rem:\n" +
+        "        out.extend(b\"\\x00\" * (64 - rem))\n" +
+        "    out.extend(f32_raw)\n" +
+        "    out.extend(q8_raw)\n" +
+        "    out.extend(q4_raw)\n" +
+        "    with open(path, \"wb\") as f:\n" +
+        "        f.write(out)\n" +
+        "    return len(out), q8_expected, q4_expected\n" +
+        "\n" +
+        "\n" +
+        "def _test_safetensors_and_gguf(td):\n" +
+        "    f32_vals = [1.5, -2.25, 0.0, 3.75]\n" +
+        "    f16_vals = [0.5, -1.0, 2.5, 0.0]\n" +
+        "    bf16_vals = [1.0, -4.0]\n" +
+        "    st_path = os.path.join(td, \"test.safetensors\")\n" +
+        "    st_len = _write_safetensors(st_path, [\n" +
+        "        (\"t_f32\", \"F32\", [4], struct.pack(\"<4f\", *f32_vals)),\n" +
+        "        (\"t_f16\", \"F16\", [4], struct.pack(\"<4e\", *f16_vals)),\n" +
+        "        (\"t_bf16\", \"BF16\", [2], struct.pack(\"<2H\", *[_f32_to_bf16_u16(v) for v in bf16_vals])),\n" +
+        "    ], metadata={\"t_f32\": \"decoy\", \"note\": '{\"t_f32\":{\"dtype\":\"F16\"}}'})\n" +
+        "\n" +
+        "    q8_vals = [(i - 16) * 0.25 for i in range(32)]\n" +
+        "    q4_vals = [((i % 15) - 7) * 0.5 for i in range(32)]\n" +
+        "    gg_f32 = [0.25, -1.5, 4.0, 0.0]\n" +
+        "    gg_path = os.path.join(td, \"test.gguf\")\n" +
+        "    gg_len, q8_exp, q4_exp = _write_gguf_v3(gg_path, q8_vals, q4_vals, gg_f32)\n" +
+        "\n" +
+        "    prog = os.path.join(td, \"loaders.fg\")\n" +
+        "    with open(prog, \"w\", encoding=\"utf-8\") as f:\n" +
+        "        f.write(\n" +
+        "            'import \"safetensors.fg\";\\n'\n" +
+        "            'import \"gguf.fg\";\\n'\n" +
+        "            'import \"json_schema_gen.fg\";\\n'\n" +
+        "            \"fn main() -> int {\\n\"\n" +
+        "            f'    let st_id: int = mmap_open(\"{st_path}\");\\n'\n" +
+        "            f\"    let sh_len: int = st_header_len(st_id, {st_len});\\n\"\n" +
+        "            f\"    let sh: str = st_header_json(st_id, {st_len});\\n\"\n" +
+        "            f'    let tf32: [float] = st_load_tensor_as_float(st_id, st_find_tensor(sh, \"t_f32\", 8 + sh_len, {st_len}), {st_len});\\n'\n" +
+        "            f'    let tf16: [float] = st_load_tensor_as_float(st_id, st_find_tensor(sh, \"t_f16\", 8 + sh_len, {st_len}), {st_len});\\n'\n" +
+        "            f'    let tbf16: [float] = st_load_tensor_as_float(st_id, st_find_tensor(sh, \"t_bf16\", 8 + sh_len, {st_len}), {st_len});\\n'\n" +
+        "            \"    mmap_close(st_id);\\n\"\n" +
+        "            \"    println(tf32);\\n\"\n" +
+        "            \"    println(tf16);\\n\"\n" +
+        "            \"    println(tbf16);\\n\"\n" +
+        "            f'    let gg_id: int = mmap_open(\"{gg_path}\");\\n'\n" +
+        "            f\"    let hdr: GgufHeader = gguf_parse_header(gg_id, {gg_len});\\n\"\n" +
+        "            \"    println(hdr.version);\\n\"\n" +
+        "            \"    println(hdr.tensor_count);\\n\"\n" +
+        "            \"    println(hdr.kv_count);\\n\"\n" +
+        "            f'    let gf: [float] = gguf_load_tensor(gg_id, hdr, gguf_find_tensor(hdr, \"w_f32\"), {gg_len});\\n'\n" +
+        "            f'    let gq8: [float] = gguf_load_tensor(gg_id, hdr, gguf_find_tensor(hdr, \"w_q8\"), {gg_len});\\n'\n" +
+        "            f'    let gq4: [float] = gguf_load_tensor(gg_id, hdr, gguf_find_tensor(hdr, \"w_q4\"), {gg_len});\\n'\n" +
+        "            \"    mmap_close(gg_id);\\n\"\n" +
+        "            \"    println(gf);\\n\"\n" +
+        "            \"    println(gq8[0]);\\n\"\n" +
+        "            \"    println(gq8[16]);\\n\"\n" +
+        "            \"    println(gq8[31]);\\n\"\n" +
+        "            \"    println(gq4[0]);\\n\"\n" +
+        "            \"    println(gq4[16]);\\n\"\n" +
+        "            \"    println(gq4[31]);\\n\"\n" +
+        "            \"    let masked: [float] = jsg_mask_logits([1.0, 9.0, 3.0, 2.0], [0, 2]);\\n\"\n" +
+        "            \"    println(jsg_argmax(masked));\\n\"\n" +
+        "            '    println(jsg_validate_required_keys(\"{\\\\\"tool\\\\\":\\\\\"run\\\\\",\\\\\"arg\\\\\":1}\", [\"tool\", \"arg\"]));\\n'\n" +
+        "            '    println(jsg_in_enum(\"run\", [\"check\", \"run\"]));\\n'\n" +
+        "            \"    return 0;\\n\"\n" +
+        "            \"}\\n\"\n" +
+        "        )\n" +
+        "    for label, prefix in ((\"hosted\", ()), (\"python\", (\"--python\",))):\n" +
+        "        r = _run(sys.executable, FORGE, *prefix, \"run\", prog)\n" +
+        "        assert r.returncode == 0, f\"{label} failed: {r.stderr}\"\n" +
+        "        lines = r.stdout.strip().splitlines()\n" +
+        "        assert lines[0] == \"[1.5, -2.25, 0, 3.75]\", (label, lines)\n" +
+        "        assert lines[1] == \"[0.5, -1, 2.5, 0]\", (label, lines)\n" +
+        "        assert lines[2] == \"[1, -4]\", (label, lines)\n" +
+        "        assert lines[3:6] == [\"3\", \"3\", \"3\"], (label, lines)\n" +
+        "        assert lines[6] == \"[0.25, -1.5, 4, 0]\", (label, lines)\n" +
+        "        assert math.isclose(float(lines[7]), q8_exp[0], abs_tol=1e-4), (label, lines[7], q8_exp[0])\n" +
+        "        assert math.isclose(float(lines[8]), q8_exp[16], abs_tol=1e-4), (label, lines[8], q8_exp[16])\n" +
+        "        assert math.isclose(float(lines[9]), q8_exp[31], abs_tol=1e-4), (label, lines[9], q8_exp[31])\n" +
+        "        assert math.isclose(float(lines[10]), q4_exp[0], abs_tol=1e-4), (label, lines[10], q4_exp[0])\n" +
+        "        assert math.isclose(float(lines[11]), q4_exp[16], abs_tol=1e-4), (label, lines[11], q4_exp[16])\n" +
+        "        assert math.isclose(float(lines[12]), q4_exp[31], abs_tol=1e-4), (label, lines[12], q4_exp[31])\n" +
+        "        assert lines[13:16] == [\"2\", \"true\", \"true\"], (label, lines[13:16])\n" +
+        "\n" +
+        "    check(\"safetensors/gguf loaders hosted+python\", True)\n" +
+        "    # Invalid GGUF magic rejected cleanly.\n" +
+        "    bad_gg = os.path.join(td, \"bad.gguf\")\n" +
+        "    with open(bad_gg, \"wb\") as f:\n" +
+        "        f.write(b\"NOPE\" + b\"\\x00\" * 32)\n" +
+        "    bad_prog = os.path.join(td, \"bad_gg.fg\")\n" +
+        "    with open(bad_prog, \"w\", encoding=\"utf-8\") as f:\n" +
+        "        f.write(\n" +
+        "            'import \"gguf.fg\";\\n'\n" +
+        "            \"fn main() -> int {\\n\"\n" +
+        "            f'    let id: int = mmap_open(\"{bad_gg}\");\\n'\n" +
+        "            \"    let _h: GgufHeader = gguf_parse_header(id, 36);\\n\"\n" +
+        "            \"    mmap_close(id);\\n\"\n" +
+        "            \"    return 0;\\n\"\n" +
+        "            \"}\\n\"\n" +
+        "        )\n" +
+        "    rb = _run(sys.executable, FORGE, \"--python\", \"run\", bad_prog)\n" +
+        "    assert rb.returncode != 0 and \"invalid magic\" in rb.stderr, rb.stderr\n" +
+        "    check(\"invalid GGUF magic rejected\", True)\n" +
+        "\n" +
+        "    # Read-only file falls back to O_RDONLY/PROT_READ and rejects mmap_set cleanly.\n" +
+        "    ro_path = os.path.join(td, \"readonly.safetensors\")\n" +
+        "    ro_len = _write_safetensors(ro_path, [\n" +
+        "        (\"t_ro\", \"F32\", [2], struct.pack(\"<2f\", 2.5, -3.5)),\n" +
+        "    ])\n" +
+        "    os.chmod(ro_path, 0o444)\n" +
+        "    try:\n" +
+        "        ro_read_prog = os.path.join(td, \"ro_read.fg\")\n" +
+        "        with open(ro_read_prog, \"w\", encoding=\"utf-8\") as f:\n" +
+        "            f.write(\n" +
+        "                'import \"safetensors.fg\";\\n'\n" +
+        "                \"fn main() -> int {\\n\"\n" +
+        "                f'    let id: int = mmap_open(\"{ro_path}\");\\n'\n" +
+        "                f\"    let hlen: int = st_header_len(id, {ro_len});\\n\"\n" +
+        "                f\"    let hdr: str = st_header_json(id, {ro_len});\\n\"\n" +
+        "                f'    let vals: [float] = st_load_tensor_as_float(id, st_find_tensor(hdr, \"t_ro\", 8 + hlen, {ro_len}), {ro_len});\\n'\n" +
+        "                \"    mmap_close(id);\\n\"\n" +
+        "                \"    println(vals);\\n\"\n" +
+        "                \"    return 0;\\n\"\n" +
+        "                \"}\\n\"\n" +
+        "            )\n" +
+        "        rr = _run(sys.executable, FORGE, \"--python\", \"run\", ro_read_prog)\n" +
+        "        assert rr.returncode == 0 and rr.stdout.strip() == \"[2.5, -3.5]\", (rr.stdout, rr.stderr)\n" +
+        "        check(\"read-only safetensors reads\", True)\n" +
+        "\n" +
+        "        ro_write_prog = os.path.join(td, \"ro_write.fg\")\n" +
+        "        with open(ro_write_prog, \"w\", encoding=\"utf-8\") as f:\n" +
+        "            f.write(\n" +
+        "                \"fn main() -> int {\\n\"\n" +
+        "                f'    let id: int = mmap_open(\"{ro_path}\");\\n'\n" +
+        "                \"    mmap_set(id, 0, 1);\\n\"\n" +
+        "                \"    mmap_close(id);\\n\"\n" +
+        "                \"    return 0;\\n\"\n" +
+        "                \"}\\n\"\n" +
+        "            )\n" +
+        "        if hasattr(os, \"geteuid\") and os.geteuid() == 0:\n" +
+        "            check(\"read-only mmap_set rejected\", True, \"skipped as root: a 0o444 file is still writable for euid 0, so mmap_open succeeds read-write; CI non-root runs the assert\")\n" +
+        "        else:\n" +
+        "            rw = _run(sys.executable, FORGE, \"--python\", \"run\", ro_write_prog)\n" +
+        "            assert rw.returncode != 0 and \"read-only\" in rw.stderr, (rw.returncode, rw.stderr)\n" +
+        "            check(\"read-only mmap_set rejected\", True)\n" +
+        "    finally:\n" +
+        "        os.chmod(ro_path, 0o644)\n" +
+        "\n" +
+        "\n" +
+        "def _test_slm_mmap_demo(td):\n" +
+        "    vocab, dim = 8, 4\n" +
+        "    emb = [((i * 7) % 11 - 5) * 0.1 for i in range(vocab * dim)]\n" +
+        "    norm_w = [1.0 + 0.1 * i for i in range(dim)]\n" +
+        "    ffn_w = [((i * 5) % 9 - 4) * 0.15 for i in range(dim * dim)]\n" +
+        "    lm_head = [((i * 3) % 13 - 6) * 0.1 for i in range(vocab * dim)]\n" +
+        "\n" +
+        "    def ref_step(tok):\n" +
+        "        x = emb[tok * dim:(tok + 1) * dim]\n" +
+        "        inv = 1.0 / math.sqrt(sum(v * v for v in x) / dim + 1e-5)\n" +
+        "        xn = [x[i] * inv * norm_w[i] for i in range(dim)]\n" +
+        "        h = []\n" +
+        "        for r in range(dim):\n" +
+        "            acc = sum(ffn_w[r * dim + c] * xn[c] for c in range(dim))\n" +
+        "            h.append(acc / (1.0 + math.exp(-acc)))\n" +
+        "        logits = [sum(lm_head[r * dim + c] * h[c] for c in range(dim)) for r in range(vocab)]\n" +
+        "        return max(range(vocab), key=lambda k: logits[k])\n" +
+        "\n" +
+        "    expected_tokens = []\n" +
+        "    t = 0\n" +
+        "    for _ in range(5):\n" +
+        "        t = ref_step(t)\n" +
+        "        expected_tokens.append(str(t))\n" +
+        "\n" +
+        "    model_path = os.path.join(td, \"tiny_slm.safetensors\")\n" +
+        "    size = _write_safetensors(model_path, [\n" +
+        "        (\"tok_emb\", \"F32\", [vocab, dim], struct.pack(f\"<{len(emb)}f\", *emb)),\n" +
+        "        (\"norm_w\", \"F32\", [dim], struct.pack(f\"<{len(norm_w)}f\", *norm_w)),\n" +
+        "        (\"ffn_w\", \"F32\", [dim, dim], struct.pack(f\"<{len(ffn_w)}f\", *ffn_w)),\n" +
+        "        (\"lm_head\", \"F32\", [vocab, dim], struct.pack(f\"<{len(lm_head)}f\", *lm_head)),\n" +
+        "    ])\n" +
+        "    demo = os.path.join(REPO, \"examples\", \"slm_mmap_demo.fg\")\n" +
+        "    for label, prefix in ((\"hosted\", ()), (\"python\", (\"--python\",))):\n" +
+        "        r = _run(sys.executable, FORGE, *prefix, \"run\", demo, \"--\", model_path, str(size), \"5\")\n" +
+        "        assert r.returncode == 0, f\"{label} slm demo failed: {r.stderr}\"\n" +
+        "        lines = r.stdout.strip().splitlines()\n" +
+        "        assert lines[:5] == expected_tokens, (label, lines, expected_tokens)\n" +
+        "        assert int(lines[5]) >= 0, lines\n" +
+        "        check(f\"slm mmap demo {label}\", True)\n" +
+        "\n" +
+        "\n" +
+        "def _test_native_ai_kernels(td):\n" +
+        "    so_scalar = os.path.join(td, \"libai_scalar.so\")\n" +
+        "    rc = _run(\"cc\", \"-O3\", \"-shared\", \"-fPIC\", AI_KERNELS_C, \"-o\", so_scalar, \"-lm\")\n" +
+        "    assert rc.returncode == 0, f\"ai_kernels.c compile failed: {rc.stderr}\"\n" +
+        "\n" +
+        "    libs = [(\"scalar\", ctypes.CDLL(so_scalar))]\n" +
+        "    try:\n" +
+        "        with open(\"/proc/cpuinfo\", encoding=\"utf-8\") as f:\n" +
+        "            cpuinfo = f.read()\n" +
+        "        has_avx2_fma = \"avx2\" in cpuinfo and \"fma\" in cpuinfo\n" +
+        "        has_f16c = \"f16c\" in cpuinfo\n" +
+        "    except OSError:\n" +
+        "        has_avx2_fma = False\n" +
+        "        has_f16c = False\n" +
+        "    if has_avx2_fma:\n" +
+        "        so_avx2 = os.path.join(td, \"libai_avx2.so\")\n" +
+        "        avx_flags = [\"-O3\", \"-mavx2\", \"-mfma\"]\n" +
+        "        if has_f16c:\n" +
+        "            avx_flags.append(\"-mf16c\")\n" +
+        "        avx_flags.extend([\"-pthread\", \"-shared\", \"-fPIC\", AI_KERNELS_C, \"-o\", so_avx2, \"-lm\"])\n" +
+        "        ra = _run(\"cc\", *avx_flags)\n" +
+        "        assert ra.returncode == 0, f\"ai_kernels.c AVX2+FMA compile failed: {ra.stderr}\"\n" +
+        "        libs.append((\"avx2_fma\", ctypes.CDLL(so_avx2)))\n" +
+        "    if os.path.exists(OPENBLAS_SO):\n" +
+        "        so_blas = os.path.join(td, \"libai_blas.so\")\n" +
+        "        rb = _run(\n" +
+        "            \"cc\", \"-O3\", \"-shared\", \"-fPIC\", \"-DQAS_USE_CBLAS\",\n" +
+        "            AI_KERNELS_C, OPENBLAS_SO, \"-o\", so_blas, \"-lm\",\n" +
+        "        )\n" +
+        "        assert rb.returncode == 0, f\"ai_kernels.c OpenBLAS compile failed: {rb.stderr}\"\n" +
+        "        libs.append((\"openblas\", ctypes.CDLL(so_blas)))\n" +
+        "\n" +
+        "    rows, cols = 16, 64\n" +
+        "    w_py = [math.sin(i * 0.13) * 0.5 for i in range(rows * cols)]\n" +
+        "    x_py = [math.cos(i * 0.21) for i in range(cols)]\n" +
+        "    ref_mv = [sum(w_py[r * cols + c] * x_py[c] for c in range(cols)) for r in range(rows)]\n" +
+        "\n" +
+        "    w_arr = (ctypes.c_float * len(w_py))(*w_py)\n" +
+        "    x_arr = (ctypes.c_float * len(x_py))(*x_py)\n" +
+        "    out_arr = (ctypes.c_float * rows)()\n" +
+        "    q8_buf = (ctypes.c_uint8 * (rows * (cols // 32) * 34))()\n" +
+        "    q4_buf = (ctypes.c_uint8 * (rows * (cols // 32) * 18))()\n" +
+        "\n" +
+        "    # Large buffers to exercise the 4-row-tiled persistent pthread pool path\n" +
+        "    # (threshold: rows >= 64 and rows * (cols / 32) >= 4096).\n" +
+        "    mt_rows, mt_cols = 128, 1024\n" +
+        "    mt_w_py = [math.sin(i * 0.017) * 0.25 for i in range(mt_rows * mt_cols)]\n" +
+        "    mt_x_py = [math.cos(i * 0.031) for i in range(mt_cols)]\n" +
+        "    mt_w = (ctypes.c_float * len(mt_w_py))(*mt_w_py)\n" +
+        "    mt_x = (ctypes.c_float * len(mt_x_py))(*mt_x_py)\n" +
+        "    mt_out = (ctypes.c_float * mt_rows)()\n" +
+        "    mt_ref = [\n" +
+        "        sum(mt_w_py[r * mt_cols + c] * mt_x_py[c] for c in range(mt_cols))\n" +
+        "        for r in range(mt_rows)\n" +
+        "    ]\n" +
+        "    mt_q8 = (ctypes.c_uint8 * (mt_rows * (mt_cols // 32) * 34))()\n" +
+        "    mt_q4 = (ctypes.c_uint8 * (mt_rows * (mt_cols // 32) * 18))()\n" +
+        "\n" +
+        "    for label, lib in libs:\n" +
+        "        lib.qas_f32_matvec.argtypes = [\n" +
+        "            ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_float),\n" +
+        "            ctypes.POINTER(ctypes.c_float), ctypes.c_int64, ctypes.c_int64,\n" +
+        "        ]\n" +
+        "        lib.qas_f32_matvec(w_arr, x_arr, out_arr, rows, cols)\n" +
+        "        max_err = max(abs(out_arr[r] - ref_mv[r]) for r in range(rows))\n" +
+        "        assert max_err < 1e-4, f\"{label} f32 matvec err={max_err}\"\n" +
+        "\n" +
+        "        lib.qas_q8_0_quantize(w_arr, q8_buf, rows * cols)\n" +
+        "        lib.qas_q8_0_matvec(q8_buf, x_arr, out_arr, rows, cols)\n" +
+        "        q8_err = max(abs(out_arr[r] - ref_mv[r]) for r in range(rows))\n" +
+        "        assert q8_err < 0.05, f\"{label} q8_0 matvec err={q8_err}\"\n" +
+        "\n" +
+        "        lib.qas_q4_0_quantize(w_arr, q4_buf, rows * cols)\n" +
+        "        lib.qas_q4_0_matvec(q4_buf, x_arr, out_arr, rows, cols)\n" +
+        "        q4_err = max(abs(out_arr[r] - ref_mv[r]) for r in range(rows))\n" +
+        "        assert q4_err < 0.6, f\"{label} q4_0 matvec err={q4_err}\"\n" +
+        "\n" +
+        "        # Zero-copy *_matvec_off: aligned, unaligned (f32), and bounds rejections.\n" +
+        "        f32_raw = bytes(w_arr)\n" +
+        "        q8_raw = bytes(q8_buf)\n" +
+        "        q4_raw = bytes(q4_buf)\n" +
+        "        off_out = (ctypes.c_float * rows)()\n" +
+        "        for fn_name, payload, tol, extra_offsets in (\n" +
+        "            (\"qas_f32_matvec_off\", f32_raw, 1e-4, (0, 3, 16)),\n" +
+        "            (\"qas_q8_0_matvec_off\", q8_raw, 0.05, (0, 3, 16)),\n" +
+        "            (\"qas_q4_0_matvec_off\", q4_raw, 0.6, (0, 3, 16)),\n" +
+        "        ):\n" +
+        "            fn = getattr(lib, fn_name)\n" +
+        "            fn.argtypes = [\n" +
+        "                ctypes.POINTER(ctypes.c_uint8), ctypes.c_int64, ctypes.c_int64,\n" +
+        "                ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_float),\n" +
+        "                ctypes.c_int64, ctypes.c_int64,\n" +
+        "            ]\n" +
+        "            fn.restype = ctypes.c_int\n" +
+        "            for off in extra_offsets:\n" +
+        "                blob = (b\"\\xAA\" * off) + payload\n" +
+        "                buf = (ctypes.c_uint8 * len(blob)).from_buffer_copy(blob)\n" +
+        "                rc = fn(buf, off, len(blob), x_arr, off_out, rows, cols)\n" +
+        "                assert rc == 0, f\"{label} {fn_name} off={off} returned {rc}\"\n" +
+        "                err = max(abs(off_out[r] - ref_mv[r]) for r in range(rows))\n" +
+        "                assert err < tol, f\"{label} {fn_name} off={off} err={err}\"\n" +
+        "            # OOB and negative offsets rejected cleanly.\n" +
+        "            short = (ctypes.c_uint8 * len(payload)).from_buffer_copy(payload)\n" +
+        "            assert fn(short, 1, len(payload), x_arr, off_out, rows, cols) == -1\n" +
+        "            assert fn(short, -1, len(payload), x_arr, off_out, rows, cols) == -1\n" +
+        "\n" +
+        "        # Multi-threaded 4-row-tiled pool path check.\n" +
+        "        lib.qas_q8_0_quantize(mt_w, mt_q8, mt_rows * mt_cols)\n" +
+        "        lib.qas_q8_0_matvec(mt_q8, mt_x, mt_out, mt_rows, mt_cols)\n" +
+        "        mt_q8_err = max(abs(mt_out[r] - mt_ref[r]) for r in range(mt_rows))\n" +
+        "        assert mt_q8_err < 0.25, f\"{label} mt q8_0 err={mt_q8_err}\"\n" +
+        "\n" +
+        "        lib.qas_q4_0_quantize(mt_w, mt_q4, mt_rows * mt_cols)\n" +
+        "        lib.qas_q4_0_matvec(mt_q4, mt_x, mt_out, mt_rows, mt_cols)\n" +
+        "        mt_q4_err = max(abs(mt_out[r] - mt_ref[r]) for r in range(mt_rows))\n" +
+        "        assert mt_q4_err < 1.5, f\"{label} mt q4_0 err={mt_q4_err}\"\n" +
+        "\n" +
+        "        sm = (ctypes.c_float * 4)(1.0, 2.0, 3.0, 4.0)\n" +
+        "        lib.qas_softmax_f32(sm, 4)\n" +
+        "        assert abs(sum(sm) - 1.0) < 1e-5, f\"{label} softmax sum={sum(sm)}\"\n" +
+        "\n" +
+        "        rn_w = (ctypes.c_float * 4)(1.0, 1.0, 1.0, 1.0)\n" +
+        "        rn_x = (ctypes.c_float * 4)(3.0, 4.0, 0.0, 0.0)\n" +
+        "        rn_out = (ctypes.c_float * 4)()\n" +
+        "        lib.qas_rmsnorm_f32(rn_x, rn_w, rn_out, 4, ctypes.c_float(1e-5))\n" +
+        "        assert abs(rn_out[0] - 1.2) < 1e-3, f\"{label} rmsnorm={rn_out[0]}\"\n" +
+        "\n" +
+        "        si = (ctypes.c_float * 2)(0.0, 2.0)\n" +
+        "        lib.qas_silu_f32(si, 2)\n" +
+        "        assert abs(si[0]) < 1e-6 and abs(si[1] - 2.0 / (1.0 + math.exp(-2.0))) < 1e-5\n" +
+        "        check(f\"native ai kernels {label}\", True)\n" +
+        "\n" +
+        "\n" +
+        "def main():\n" +
+        "    with tempfile.TemporaryDirectory(prefix=\"qasida_ai_formats_\") as td:\n" +
+        "        for name, fn in ((\"safetensors/gguf section\", _test_safetensors_and_gguf),\n" +
+        "                         (\"slm mmap demo section\", _test_slm_mmap_demo),\n" +
+        "                         (\"native ai kernels section\", _test_native_ai_kernels)):\n" +
+        "            try:\n" +
+        "                fn(td)\n" +
+        "            except Exception as exc:\n" +
+        "                check(name, False, repr(exc))\n" +
+        "\n" +
+        "\n" +
+        "if __name__ == \"__main__\":\n" +
+        "    main()\n",
+        "",
+        [],
+        [],
+        [],
+        "");
+}
+
+fn main() -> int {
+    if test_ai_formats_v1() {
+        return 0;
+    }
+    return 1;
+}

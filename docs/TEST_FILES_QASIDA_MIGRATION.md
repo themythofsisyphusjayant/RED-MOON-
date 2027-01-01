@@ -3291,6 +3291,110 @@ when the external model is absent; the ASan runs set
 ASAN_OPTIONS=use_sigaltstack=0, as the selective runner
 does in CI.
 
+## Batch 31
+
+The passing originals among the remaining 13 files
+convert, plus the two stale/environment controls:
+6 more test files (cow_v1, runtime_c_v1,
+perf_weak_sync_v1, user_tests_speed_v1, tailcall_v1,
+ai_formats_v1; 1,734 Python lines) are deleted
+and replaced by `tests/test_<name>.fg` files
+(1,331 lines of data), run by the shared harness
+(`mt_run_bespoke31`, one mode per file). No Python
+launcher remains for these tests, and no
+selective-runner or ci.yml change was needed (none
+is named in ci.yml; the harness is already a core
+file, so extending it invalidates cached selective
+passes as intended). 7 `tests/test_*.py` files
+remain.
+
+cow_v1, runtime_c_v1, perf_weak_sync_v1 and
+user_tests_speed_v1 convert as written (their
+originals pass at this head). runtime_c's C source
+is data in the .fg file, compiled under ASan by the
+harness with the original flags, proxy environment
+scrubbed per case, the threaded-refcount case run
+3 times. perf_weak_sync's lazy-import and
+diagnostics-cache-key checks run as `python3 -c`
+probes with every assertion counted by the harness;
+the incremental-cache timing keeps the original
+interleaved median-of-5 comparison.
+user_tests_speed keeps its isolated cache dir,
+shipped-binary byte compare, inode/mtime untouched
+checks (stat timestamps), JSON field assertions,
+replay tokens and the parallel-batch internal-time
+bound.
+
+tailcall_v1 was stale, not failing code: since the
+big-stack main landed, every program runs on a
+1 GB-stack thread, so the original RLIMIT_STACK pin
+constrained nothing — the non-tail negative control
+at 10M completed in both compilers (62/66, the
+neg/F6 checks) and the depth cases proved nothing
+about constant stack. The depth, negative-control
+and F6 binaries are now built through a PATH cc
+shim adding `-DFORGE_MAIN_STACK_BYTES=1048576`
+(the runtime header's documented override; the
+hosted driver invokes `cc` from PATH and does not
+read QASIDA_CC, so a PATH shim is the one route
+both compilers honour). With a 1 MB main stack the
+tail shapes still complete at 10M under a 64 KB
+RLIMIT and the non-tail control overflows again;
+the runtime SEGV handler reports that readably and
+exits 1, so neg/F6 assert rc != 0, empty stdout and
+the stack-overflow message instead of SIGSEGV.
+`/tmp/qasida_cache` is cleared before each forge
+invocation, as the original did, so a binary cached
+without the shim cannot be reused.
+
+ai_formats_v1's only failure was environmental: the
+read-only mmap_set assert cannot fire as root (a
+0o444 file is still writable for euid 0, so
+mmap_open succeeds read-write). The converted test
+runs the original assertions through a probe in
+scratch (the batch 18/26/27/28/30 precedent) with
+every section reported to and counted by the
+harness; that one check reports skipped-as-root
+with the reason when euid is 0, and CI (non-root)
+executes the assert as written. The native-kernel
+section keeps its scalar / AVX2+FMA / OpenBLAS
+conditional library set exactly as written.
+
+Triaged and left, not converted: top500_batch1
+(the continue kernel no longer builds for big32:
+`range` returns a heap-backed `[int]` in
+freestanding mode), async_batch_v1,
+systems_batch_y_v1, crashdump_v1, comptime_if_v1
+and gpu_matmul_v1 (failing originals / heavy /
+external big32 model, as before) and
+cow_isolation_mut_v1 (safety/refcount slice).
+
+112 checks across the batch. Verified: the
+Python originals cow/runtime_c/perf_weak_sync/
+user_tests_speed PASS at the base head
+(QASIDA_STRICT_PROOFS=1 as in CI), tailcall fails
+only its 4 stale neg/F6 checks and ai_formats only
+the root read-only assert, and all 6 converted
+tests PASS through the selective runner
+(4 partitions, separate caches, `ulimit -s 65536`
+for the hosted compiler's recursion). No compiler
+change was needed, so the hosted compiler and
+shipped tools are untouched.
+
+Batch 31 limits, beyond the shared limits below:
+case programs and fixtures live in the scratch
+directory under tests/ where the originals used
+temp directories; a child killed by a signal
+surfaces as 128+signal (runtime_c/tailcall assert
+rc values the shell preserves, and the tailcall
+overflow exit is 1 by design); user_tests_speed's
+untouched check compares stat inode + timestamp
+text where the original compared inode + mtime_ns;
+ai_formats' assertions run through the scratch
+probe described above, with the root skip noted;
+the ASan runs set ASAN_OPTIONS=use_sigaltstack=0,
+as the selective runner does in CI.
+
 ## Limits
 
 - A child killed by a signal surfaces through
