@@ -1,0 +1,103 @@
+fn doi_lower(s: str) -> str {
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower: str = "abcdefghijklmnopqrstuvwxyz";
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let mut replaced: bool = false;
+        let mut j: int = 0;
+        while j < 26 {
+            if upper[j] == c {
+                out = out + lower[j];
+                replaced = true;
+            }
+            j = j + 1;
+        }
+        if !replaced {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn doi_strip_prefix(s: str, prefix: str) -> str {
+    if len(s) >= len(prefix) && substr(s, 0, len(prefix)) == prefix {
+        return substr(s, len(prefix), len(s) - len(prefix));
+    }
+    return s;
+}
+
+fn doi_normalize(s: str) -> str {
+    let mut out: str = s;
+    out = doi_strip_prefix(out, "https://doi.org/");
+    out = doi_strip_prefix(out, "http://doi.org/");
+    out = doi_strip_prefix(out, "doi:");
+    return doi_lower(out);
+}
+
+fn doi_slash(s: str) -> int {
+    let mut i: int = 0;
+    while i < len(s) {
+        if substr(s, i, 1) == "/" {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn doi_valid(s: str) -> bool {
+    let n: str = doi_normalize(s);
+    if len(n) < 8 || substr(n, 0, 3) != "10." {
+        return false;
+    }
+    let slash: int = doi_slash(n);
+    if slash < 7 || slash == len(n) - 1 {
+        return false;
+    }
+    let digits: str = "0123456789";
+    let mut i: int = 3;
+    while i < slash {
+        let c: str = substr(n, i, 1);
+        let mut found: bool = false;
+        let mut j: int = 0;
+        while j < 10 {
+            if digits[j] == c {
+                found = true;
+            }
+            j = j + 1;
+        }
+        if !found {
+            return false;
+        }
+        i = i + 1;
+    }
+    let mut k: int = slash + 1;
+    while k < len(n) {
+        if substr(n, k, 1) == " " {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+fn doi_registrant(s: str) -> str {
+    if !doi_valid(s) {
+        fail("doi_registrant: not a valid DOI");
+    }
+    let n: str = doi_normalize(s);
+    let slash: int = doi_slash(n);
+    return substr(n, 3, slash - 3);
+}
+
+fn doi_suffix(s: str) -> str {
+    if !doi_valid(s) {
+        fail("doi_suffix: not a valid DOI");
+    }
+    let n: str = doi_normalize(s);
+    let slash: int = doi_slash(n);
+    return substr(n, slash + 1, len(n) - slash - 1);
+}

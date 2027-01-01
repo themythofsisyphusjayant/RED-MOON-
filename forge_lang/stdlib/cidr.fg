@@ -1,0 +1,184 @@
+fn cidr_digit(c: str) -> int {
+    let alpha: str = "0123456789";
+    let mut j: int = 0;
+    while j < 10 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn cidr_pow2(n: int) -> int {
+    let mut result: int = 1;
+    let mut i: int = 0;
+    while i < n {
+        result = result * 2;
+        i = i + 1;
+    }
+    return result;
+}
+
+fn cidr_parse_ipv4(s: str) -> int {
+    let mut result: int = 0;
+    let mut octet: int = 0;
+    let mut digits: int = 0;
+    let mut parts: int = 0;
+    let mut i: int = 0;
+    while i <= len(s) {
+        let mut at_end: bool = i == len(s);
+        let mut c: str = "";
+        if !at_end {
+            c = substr(s, i, 1);
+        }
+        if at_end || c == "." {
+            if digits == 0 || octet > 255 {
+                fail("cidr_parse_ipv4: bad octet");
+            }
+            result = result * 256 + octet;
+            parts = parts + 1;
+            octet = 0;
+            digits = 0;
+        } else {
+            let d: int = cidr_digit(c);
+            if d < 0 {
+                fail("cidr_parse_ipv4: non-digit character");
+            }
+            octet = octet * 10 + d;
+            digits = digits + 1;
+            if digits > 3 {
+                fail("cidr_parse_ipv4: octet too long");
+            }
+        }
+        i = i + 1;
+    }
+    if parts != 4 {
+        fail("cidr_parse_ipv4: need four octets");
+    }
+    return result;
+}
+
+fn cidr_int_to_str(n: int) -> str {
+    let alpha: str = "0123456789";
+    if n == 0 {
+        return "0";
+    }
+    let mut out: str = "";
+    let mut rest: int = n;
+    while rest > 0 {
+        out = alpha[rest % 10] + out;
+        rest = rest / 10;
+    }
+    return out;
+}
+
+fn cidr_format_ipv4(n: int) -> str {
+    if n < 0 || n > 4294967295 {
+        fail("cidr_format_ipv4: out of IPv4 range");
+    }
+    let a: int = n / 16777216;
+    let b: int = n / 65536 % 256;
+    let c: int = n / 256 % 256;
+    let d: int = n % 256;
+    return cidr_int_to_str(a) + "." + cidr_int_to_str(b) + "." + cidr_int_to_str(c) + "." + cidr_int_to_str(d);
+}
+
+fn cidr_slash(s: str) -> int {
+    let mut i: int = 0;
+    while i < len(s) {
+        if substr(s, i, 1) == "/" {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn cidr_prefix(s: str) -> int {
+    let slash: int = cidr_slash(s);
+    if slash < 0 || slash == len(s) - 1 {
+        fail("cidr_prefix: missing prefix length");
+    }
+    let mut value: int = 0;
+    let mut i: int = slash + 1;
+    while i < len(s) {
+        let d: int = cidr_digit(substr(s, i, 1));
+        if d < 0 {
+            fail("cidr_prefix: non-digit prefix");
+        }
+        value = value * 10 + d;
+        i = i + 1;
+    }
+    if value > 32 {
+        fail("cidr_prefix: prefix must be 0..32");
+    }
+    return value;
+}
+
+fn cidr_address(s: str) -> int {
+    let slash: int = cidr_slash(s);
+    if slash < 0 {
+        fail("cidr_address: missing slash");
+    }
+    return cidr_parse_ipv4(substr(s, 0, slash));
+}
+
+fn cidr_valid(s: str) -> bool {
+    let slash: int = cidr_slash(s);
+    if slash < 1 || slash == len(s) - 1 {
+        return false;
+    }
+    let mut dots: int = 0;
+    let mut i: int = 0;
+    while i < slash {
+        let c: str = substr(s, i, 1);
+        if c == "." {
+            dots = dots + 1;
+        }
+        if c != "." && cidr_digit(c) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    if dots != 3 {
+        return false;
+    }
+    let mut value: int = 0;
+    let mut j: int = slash + 1;
+    while j < len(s) {
+        let d: int = cidr_digit(substr(s, j, 1));
+        if d < 0 {
+            return false;
+        }
+        value = value * 10 + d;
+        j = j + 1;
+    }
+    if value > 32 {
+        return false;
+    }
+    return true;
+}
+
+fn cidr_network(s: str) -> str {
+    let block: int = cidr_pow2(32 - cidr_prefix(s));
+    let ip: int = cidr_address(s);
+    return cidr_format_ipv4(ip - ip % block);
+}
+
+fn cidr_broadcast(s: str) -> str {
+    let block: int = cidr_pow2(32 - cidr_prefix(s));
+    let ip: int = cidr_address(s);
+    return cidr_format_ipv4(ip - ip % block + block - 1);
+}
+
+fn cidr_host_count(s: str) -> int {
+    return cidr_pow2(32 - cidr_prefix(s));
+}
+
+fn cidr_contains(s: str, ip_text: str) -> bool {
+    let block: int = cidr_pow2(32 - cidr_prefix(s));
+    let base: int = cidr_address(s);
+    let ip: int = cidr_parse_ipv4(ip_text);
+    return ip - ip % block == base - base % block;
+}

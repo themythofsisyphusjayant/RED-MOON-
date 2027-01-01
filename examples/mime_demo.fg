@@ -1,0 +1,9 @@
+import "mime.fg";
+
+fn main() {
+    println(mime_for_filename("index.html"));
+    println(mime_for_extension(".JSON"));
+    println(mime_for_filename("photo.PNG"));
+    println(mime_for_filename("archive.unknownext"));
+    println(mime_is_text("text/markdown"));
+}

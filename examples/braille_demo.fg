@@ -1,0 +1,9 @@
+import "braille.fg";
+
+fn main() {
+    println(braille_encode("hi"));
+    println(braille_encode("a z"));
+    println(braille_letter("110010"));
+    println(braille_valid_pattern("101011"));
+    println(braille_valid_pattern("10101x"));
+}

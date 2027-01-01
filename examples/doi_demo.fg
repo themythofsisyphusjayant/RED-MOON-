@@ -1,0 +1,9 @@
+import "doi.fg";
+
+fn main() {
+    println(doi_normalize("https://doi.org/10.5281/ZENODO.23895440"));
+    println(doi_valid("10.5281/zenodo.23895440"));
+    println(doi_registrant("10.5281/zenodo.23895440"));
+    println(doi_suffix("10.5281/zenodo.23895440"));
+    println(doi_valid("10.123/abc"));
+}

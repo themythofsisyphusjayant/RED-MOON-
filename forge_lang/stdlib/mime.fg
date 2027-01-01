@@ -1,0 +1,129 @@
+fn mime_lower(s: str) -> str {
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower: str = "abcdefghijklmnopqrstuvwxyz";
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let mut replaced: bool = false;
+        let mut j: int = 0;
+        while j < 26 {
+            if upper[j] == c {
+                out = out + lower[j];
+                replaced = true;
+            }
+            j = j + 1;
+        }
+        if !replaced {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn mime_for_extension(ext: str) -> str {
+    let mut e: str = mime_lower(ext);
+    if len(e) > 0 && substr(e, 0, 1) == "." {
+        e = substr(e, 1, len(e) - 1);
+    }
+    if e == "html" || e == "htm" {
+        return "text/html";
+    }
+    if e == "css" {
+        return "text/css";
+    }
+    if e == "js" || e == "mjs" {
+        return "text/javascript";
+    }
+    if e == "json" {
+        return "application/json";
+    }
+    if e == "png" {
+        return "image/png";
+    }
+    if e == "jpg" || e == "jpeg" {
+        return "image/jpeg";
+    }
+    if e == "gif" {
+        return "image/gif";
+    }
+    if e == "svg" {
+        return "image/svg+xml";
+    }
+    if e == "pdf" {
+        return "application/pdf";
+    }
+    if e == "txt" {
+        return "text/plain";
+    }
+    if e == "md" {
+        return "text/markdown";
+    }
+    if e == "csv" {
+        return "text/csv";
+    }
+    if e == "xml" {
+        return "application/xml";
+    }
+    if e == "zip" {
+        return "application/zip";
+    }
+    if e == "gz" {
+        return "application/gzip";
+    }
+    if e == "mp3" {
+        return "audio/mpeg";
+    }
+    if e == "mp4" {
+        return "video/mp4";
+    }
+    if e == "wav" {
+        return "audio/wav";
+    }
+    if e == "wasm" {
+        return "application/wasm";
+    }
+    return "application/octet-stream";
+}
+
+fn mime_for_filename(name: str) -> str {
+    let mut dot: int = -1;
+    let mut i: int = 0;
+    while i < len(name) {
+        if substr(name, i, 1) == "." {
+            dot = i;
+        }
+        i = i + 1;
+    }
+    if dot < 0 || dot == len(name) - 1 {
+        return "application/octet-stream";
+    }
+    return mime_for_extension(substr(name, dot + 1, len(name) - dot - 1));
+}
+
+fn mime_top_level(mime_type: str) -> str {
+    let mut i: int = 0;
+    while i < len(mime_type) {
+        if substr(mime_type, i, 1) == "/" {
+            return substr(mime_type, 0, i);
+        }
+        i = i + 1;
+    }
+    fail("mime_top_level: no slash in MIME type");
+    return "";
+}
+
+fn mime_is_text(mime_type: str) -> bool {
+    let t: str = mime_lower(mime_type);
+    if mime_top_level(t) == "text" {
+        return true;
+    }
+    if t == "application/json" || t == "application/xml" {
+        return true;
+    }
+    if t == "image/svg+xml" {
+        return true;
+    }
+    return false;
+}

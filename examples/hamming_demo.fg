@@ -1,0 +1,9 @@
+import "hamming.fg";
+
+fn main() {
+    println(hamming_distance("karolin", "kathrin"));
+    println(hamming_distance("1011101", "1001001"));
+    println(hamming_bits(29, 15));
+    println(hamming_similarity_permille("karolin", "kathrin"));
+    println(hamming_distance("abc", "abc") == 0);
+}

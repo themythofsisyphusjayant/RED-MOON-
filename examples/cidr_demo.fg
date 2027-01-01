@@ -1,0 +1,9 @@
+import "cidr.fg";
+
+fn main() {
+    println(cidr_network("192.168.1.130/26"));
+    println(cidr_broadcast("192.168.1.130/26"));
+    println(cidr_host_count("192.168.1.130/26"));
+    println(cidr_contains("192.168.1.128/26", "192.168.1.140"));
+    println(cidr_contains("192.168.1.128/26", "192.168.1.100"));
+}

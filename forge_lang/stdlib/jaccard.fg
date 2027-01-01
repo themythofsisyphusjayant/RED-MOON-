@@ -1,0 +1,48 @@
+fn jaccard_contains(s: str, c: str) -> bool {
+    let mut i: int = 0;
+    while i < len(s) {
+        if substr(s, i, 1) == c {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn jaccard_unique(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if !jaccard_contains(out, c) {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn jaccard_intersection_size(a: str, b: str) -> int {
+    let ua: str = jaccard_unique(a);
+    let mut count: int = 0;
+    let mut i: int = 0;
+    while i < len(ua) {
+        if jaccard_contains(b, substr(ua, i, 1)) {
+            count = count + 1;
+        }
+        i = i + 1;
+    }
+    return count;
+}
+
+fn jaccard_union_size(a: str, b: str) -> int {
+    return len(jaccard_unique(a + b));
+}
+
+fn jaccard_char_permille(a: str, b: str) -> int {
+    let union_size: int = jaccard_union_size(a, b);
+    if union_size == 0 {
+        return 1000;
+    }
+    return jaccard_intersection_size(a, b) * 1000 / union_size;
+}

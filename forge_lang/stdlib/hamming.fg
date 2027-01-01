@@ -1,0 +1,39 @@
+fn hamming_distance(a: str, b: str) -> int {
+    if len(a) != len(b) {
+        fail("hamming_distance: strings must have equal length");
+    }
+    let mut dist: int = 0;
+    let mut i: int = 0;
+    while i < len(a) {
+        if substr(a, i, 1) != substr(b, i, 1) {
+            dist = dist + 1;
+        }
+        i = i + 1;
+    }
+    return dist;
+}
+
+fn hamming_bits(a: int, b: int) -> int {
+    if a < 0 || b < 0 {
+        fail("hamming_bits: inputs must be non-negative");
+    }
+    let mut x: int = a;
+    let mut y: int = b;
+    let mut dist: int = 0;
+    while x > 0 || y > 0 {
+        if x % 2 != y % 2 {
+            dist = dist + 1;
+        }
+        x = x / 2;
+        y = y / 2;
+    }
+    return dist;
+}
+
+fn hamming_similarity_permille(a: str, b: str) -> int {
+    if len(a) == 0 && len(b) == 0 {
+        return 1000;
+    }
+    let dist: int = hamming_distance(a, b);
+    return (len(a) - dist) * 1000 / len(a);
+}

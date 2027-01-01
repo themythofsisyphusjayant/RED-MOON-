@@ -1,0 +1,9 @@
+import "jaccard.fg";
+
+fn main() {
+    println(jaccard_char_permille("night", "nacht"));
+    println(jaccard_char_permille("abc", "abc"));
+    println(jaccard_char_permille("", "abc"));
+    println(jaccard_intersection_size("night", "nacht"));
+    println(jaccard_union_size("night", "nacht"));
+}

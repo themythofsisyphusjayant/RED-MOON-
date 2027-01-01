@@ -1,0 +1,9 @@
+import "levenshtein.fg";
+
+fn main() {
+    println(levenshtein_distance("kitten", "sitting"));
+    println(levenshtein_distance("flaw", "lawn"));
+    println(levenshtein_distance("saturday", "sunday"));
+    println(levenshtein_similarity_permille("kitten", "sitting"));
+    println(levenshtein_distance("", "") == 0);
+}

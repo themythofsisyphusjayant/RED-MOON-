@@ -1,0 +1,9 @@
+import "dice.fg";
+
+fn main() {
+    println(dice_bigram_permille("night", "nacht"));
+    println(dice_bigram_permille("context", "contact"));
+    println(dice_bigram_permille("abc", "abc"));
+    println(dice_bigram_permille("a", "b"));
+    println(dice_bigram_count("night"));
+}

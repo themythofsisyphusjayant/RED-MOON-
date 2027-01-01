@@ -1,0 +1,112 @@
+fn httpstatus_check(code: int) {
+    if code < 100 || code > 599 {
+        fail("httpstatus: code must be 100..599");
+    }
+}
+
+fn httpstatus_reason(code: int) -> str {
+    httpstatus_check(code);
+    if code == 100 {
+        return "Continue";
+    }
+    if code == 101 {
+        return "Switching Protocols";
+    }
+    if code == 200 {
+        return "OK";
+    }
+    if code == 201 {
+        return "Created";
+    }
+    if code == 202 {
+        return "Accepted";
+    }
+    if code == 204 {
+        return "No Content";
+    }
+    if code == 301 {
+        return "Moved Permanently";
+    }
+    if code == 302 {
+        return "Found";
+    }
+    if code == 304 {
+        return "Not Modified";
+    }
+    if code == 307 {
+        return "Temporary Redirect";
+    }
+    if code == 308 {
+        return "Permanent Redirect";
+    }
+    if code == 400 {
+        return "Bad Request";
+    }
+    if code == 401 {
+        return "Unauthorized";
+    }
+    if code == 403 {
+        return "Forbidden";
+    }
+    if code == 404 {
+        return "Not Found";
+    }
+    if code == 405 {
+        return "Method Not Allowed";
+    }
+    if code == 408 {
+        return "Request Timeout";
+    }
+    if code == 409 {
+        return "Conflict";
+    }
+    if code == 410 {
+        return "Gone";
+    }
+    if code == 418 {
+        return "I'm a Teapot";
+    }
+    if code == 422 {
+        return "Unprocessable Content";
+    }
+    if code == 429 {
+        return "Too Many Requests";
+    }
+    if code == 500 {
+        return "Internal Server Error";
+    }
+    if code == 501 {
+        return "Not Implemented";
+    }
+    if code == 502 {
+        return "Bad Gateway";
+    }
+    if code == 503 {
+        return "Service Unavailable";
+    }
+    if code == 504 {
+        return "Gateway Timeout";
+    }
+    return "Unknown";
+}
+
+fn httpstatus_class(code: int) -> int {
+    httpstatus_check(code);
+    return code / 100;
+}
+
+fn httpstatus_is_success(code: int) -> bool {
+    return httpstatus_class(code) == 2;
+}
+
+fn httpstatus_is_redirect(code: int) -> bool {
+    return httpstatus_class(code) == 3;
+}
+
+fn httpstatus_is_client_error(code: int) -> bool {
+    return httpstatus_class(code) == 4;
+}
+
+fn httpstatus_is_server_error(code: int) -> bool {
+    return httpstatus_class(code) == 5;
+}

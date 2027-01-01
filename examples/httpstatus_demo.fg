@@ -1,0 +1,10 @@
+import "httpstatus.fg";
+
+fn main() {
+    println(httpstatus_reason(200));
+    println(httpstatus_reason(404));
+    println(httpstatus_class(503));
+    println(httpstatus_is_success(201));
+    println(httpstatus_is_client_error(429));
+    println(httpstatus_reason(299));
+}

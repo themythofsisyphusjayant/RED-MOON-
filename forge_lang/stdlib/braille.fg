@@ -1,0 +1,64 @@
+fn braille_pattern(c: str) -> str {
+    let letters: str = "abcdefghijklmnopqrstuvwxyz";
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let patterns: str = "100000110000100100100110100010110100110110110010010100010110101000111000101100101110101010111100111110111010011100011110101001111001010111101101101111101011";
+    if c == " " {
+        return "000000";
+    }
+    let mut j: int = 0;
+    while j < 26 {
+        if letters[j] == c || upper[j] == c {
+            return substr(patterns, j * 6, 6);
+        }
+        j = j + 1;
+    }
+    fail("braille_pattern: unsupported character");
+    return "";
+}
+
+fn braille_valid_pattern(p: str) -> bool {
+    if len(p) != 6 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < 6 {
+        let c: str = substr(p, i, 1);
+        if c != "0" && c != "1" {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn braille_encode(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        if i > 0 {
+            out = out + " ";
+        }
+        out = out + braille_pattern(substr(s, i, 1));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn braille_letter(p: str) -> str {
+    if !braille_valid_pattern(p) {
+        fail("braille_letter: pattern must be six 0/1 characters");
+    }
+    if p == "000000" {
+        return " ";
+    }
+    let letters: str = "abcdefghijklmnopqrstuvwxyz";
+    let mut j: int = 0;
+    while j < 26 {
+        if braille_pattern(letters[j]) == p {
+            return letters[j];
+        }
+        j = j + 1;
+    }
+    fail("braille_letter: not a grade-1 letter pattern");
+    return "";
+}

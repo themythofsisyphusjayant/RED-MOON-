@@ -1,0 +1,48 @@
+fn levenshtein_min3(a: int, b: int, c: int) -> int {
+    let mut m: int = a;
+    if b < m {
+        m = b;
+    }
+    if c < m {
+        m = c;
+    }
+    return m;
+}
+
+fn levenshtein_distance(a: str, b: str) -> int {
+    let mut prev: [int] = [];
+    let mut j: int = 0;
+    while j <= len(b) {
+        push(prev, j);
+        j = j + 1;
+    }
+    let mut i: int = 1;
+    while i <= len(a) {
+        let mut cur: [int] = [];
+        push(cur, i);
+        let mut k: int = 1;
+        while k <= len(b) {
+            let mut cost: int = 1;
+            if substr(a, i - 1, 1) == substr(b, k - 1, 1) {
+                cost = 0;
+            }
+            push(cur, levenshtein_min3(prev[k] + 1, cur[k - 1] + 1, prev[k - 1] + cost));
+            k = k + 1;
+        }
+        prev = cur;
+        i = i + 1;
+    }
+    return prev[len(b)];
+}
+
+fn levenshtein_similarity_permille(a: str, b: str) -> int {
+    let mut longest: int = len(a);
+    if len(b) > longest {
+        longest = len(b);
+    }
+    if longest == 0 {
+        return 1000;
+    }
+    let dist: int = levenshtein_distance(a, b);
+    return (longest - dist) * 1000 / longest;
+}
