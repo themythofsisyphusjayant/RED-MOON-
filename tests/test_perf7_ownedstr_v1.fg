@@ -22,17 +22,22 @@
 //   element/payload copies) read the header length instead
 //   of rescanning with strlen.
 // - Counters, array/closure refcounts, split-arena live
-//   counts and the weak-live count are plain operations
-//   until the first task is spawned (forge_ever_spawned,
-//   set before every pthread_create that can run Qasida
-//   code); after that every thread uses the atomic forms.
-//   The [int] last-drop also skips the weak mutex when no
-//   weak entry exists and nothing has spawned.
+//   counts and the weak-live count were plain operations
+//   until the first task was spawned. That fast path was
+//   removed by gate fix L (2 Jan 2027): a raw pthread/FFI
+//   thread never armed the flag and raced the plain
+//   operations (ASan double-free). Refcounts and weak-live
+//   are atomic on every thread again, counters are sharded
+//   per thread and summed on read, and the small-block
+//   freelists belong to the one cache-owner thread
+//   forge_run_main claims (tests/
+//   test_gatefixl_raw_thread_v1.fg). The [int] last-drop
+//   still skips the weak mutex when no weak entry exists.
 //
 // Semantics are unchanged: equality is strcmp equality,
 // copies are independent owned strings, alloc/free counting
-// is exact in both regimes, and spawned workers still share
-// counters/refcounts atomically (exercised below).
+// is exact on every thread, and spawned workers share
+// counters/refcounts safely (exercised below).
 //
 // Run with `qasida test tests/test_perf7_ownedstr_v1.fg` or
 // directly as a program; prints PASS lines, exits 1 on the

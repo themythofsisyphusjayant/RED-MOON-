@@ -1,0 +1,252 @@
+// Raw-thread runtime contract: values touched by threads the
+// runtime did not spawn (gate fix L).
+//
+// The 1 Jan 2027 perf slice made counters, refcounts,
+// split-arena live counts and the weak-live count plain
+// operations until the first spawned task, and gated the
+// small-block freelists on forge_in_task == 0. A raw
+// pthread_create / FFI thread never armed that flag and was
+// mistaken for the main thread: plain inc/dec lost updates
+// (ASan double-free in forge_int_array_free,
+// test_runtime_c_v1 threads_refcount), the freelists raced,
+// and the alloc/free counters lost updates. The contract
+// now: refcounts and weak-live are atomic on every thread,
+// counters are sharded per thread and summed on read, and
+// the freelists are touched only by the one cache-owner
+// thread forge_run_main claims. No spawn API is called by
+// the churn cases below; that is the point.
+//
+// Cases (C probe against forge_lang/runtime/native.h,
+// ASan, via the shared harness bespoke31 mode 1):
+// - threads_refcount: 8 raw threads x 20000 clone /
+//   weak-upgrade / drop of one shared [int] (3 reps).
+// - raw_alloc_churn: 8 raw threads x 20000 small-string
+//   copy + split + array alloc/free; counter deltas exact.
+// - raw_closure_churn: 8 raw threads x 20000 closure env
+//   inc/release; drop runs exactly once.
+// - owner_cache: forge_run_main entry churns the freelist
+//   shapes while 8 raw threads allocate/free concurrently;
+//   a second sequential forge_run_main reclaims ownership.
+//
+// Run with `qasida test tests/test_gatefixl_raw_thread_v1.fg`
+// or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_gatefixl_raw_thread_v1() -> bool {
+    return mt_run_bespoke31(
+        "gatefixl_raw_thread_v1", 1,
+        "#include <stdio.h>\n" +
+        "#include <stdlib.h>\n" +
+        "#include <string.h>\n" +
+        "#include <pthread.h>\n" +
+        "#include \"native.h\"\n" +
+        "\n" +
+        "static int fails = 0;\n" +
+        "#define CHECK(cond, ...) do { \\\n" +
+        "    if (!(cond)) { printf(\"FAIL: \" __VA_ARGS__); printf(\"\\n\"); fails++; } \\\n" +
+        "} while (0)\n" +
+        "\n" +
+        "static ForgeIntArray mkarr(long long v) {\n" +
+        "    ForgeIntArray a;\n" +
+        "    a.data = (long long *)malloc(sizeof(long long));\n" +
+        "    a.data[0] = v; a.len = 1; a.cap = 1;\n" +
+        "    a.ref = forge_arr_ref_new();\n" +
+        "    return a;\n" +
+        "}\n" +
+        "\n" +
+        "/* Shared-value churn on raw threads: no spawn API is ever\n" +
+        "   called, so nothing arms a single-thread fast path. Each\n" +
+        "   iteration clones (inc), weak-upgrades (inc under the weak\n" +
+        "   mutex) and drops both (dec): net zero. */\n" +
+        "static ForgeIntArray g_arr;\n" +
+        "static long long g_wid;\n" +
+        "static void *churn(void *arg) {\n" +
+        "    (void)arg;\n" +
+        "    for (int i = 0; i < 20000; i++) {\n" +
+        "        ForgeIntArray c = g_arr;\n" +
+        "        forge_arr_inc(c.ref);\n" +
+        "        ForgeIntArray out;\n" +
+        "        if (forge_weak_get(g_wid, &out)) forge_int_array_free(out);\n" +
+        "        forge_int_array_free(c);\n" +
+        "    }\n" +
+        "    return NULL;\n" +
+        "}\n" +
+        "static int t_threads_refcount(void) {\n" +
+        "    g_arr = mkarr(42);\n" +
+        "    g_wid = forge_weak_register(g_arr);\n" +
+        "    pthread_t th[8];\n" +
+        "    for (int i = 0; i < 8; i++) pthread_create(&th[i], NULL, churn, NULL);\n" +
+        "    for (int i = 0; i < 8; i++) pthread_join(th[i], NULL);\n" +
+        "    CHECK(*g_arr.ref == 1, \"threads: final refcount %lld, want 1\", *g_arr.ref);\n" +
+        "    CHECK(g_arr.data[0] == 42, \"threads: data corrupted\");\n" +
+        "    ForgeIntArray out;\n" +
+        "    CHECK(forge_weak_get(g_wid, &out) == 1, \"threads: weak id dead after churn\");\n" +
+        "    forge_int_array_free(out);\n" +
+        "    forge_int_array_free(g_arr);\n" +
+        "    return fails;\n" +
+        "}\n" +
+        "\n" +
+        "/* Allocation churn on raw threads: small strings, split\n" +
+        "   arenas and array ref cells are allocated and freed\n" +
+        "   concurrently. The unsynchronized freelists must stay\n" +
+        "   untouched by these threads, and the alloc/free counters\n" +
+        "   must stay exact. */\n" +
+        "static void *alloc_churn(void *arg) {\n" +
+        "    (void)arg;\n" +
+        "    for (int i = 0; i < 20000; i++) {\n" +
+        "        char *s = forge_copy_str(\"name044,12345\");\n" +
+        "        ForgeStrArray parts = forge_split(s, \",\");\n" +
+        "        if (parts.len != 2 || strcmp(parts.data[0], \"name044\") != 0\n" +
+        "                || strcmp(parts.data[1], \"12345\") != 0) {\n" +
+        "            printf(\"FAIL: alloc parts corrupted\\n\");\n" +
+        "            exit(3);\n" +
+        "        }\n" +
+        "        forge_str_array_free(parts);\n" +
+        "        forge_free_str(s);\n" +
+        "        ForgeIntArray a = mkarr(i);\n" +
+        "        ForgeIntArray b = a;\n" +
+        "        forge_arr_inc(b.ref);\n" +
+        "        forge_int_array_free(b);\n" +
+        "        forge_int_array_free(a);\n" +
+        "    }\n" +
+        "    return NULL;\n" +
+        "}\n" +
+        "static long long load_ll(long long *p) {\n" +
+        "    return __atomic_load_n(p, __ATOMIC_ACQUIRE);\n" +
+        "}\n" +
+        "static int t_raw_alloc_churn(void) {\n" +
+        "    long long sa0 = forge_counter_load(FORGE_CTR_STR_ALLOCS);\n" +
+        "    long long sf0 = forge_counter_load(FORGE_CTR_STR_FREES);\n" +
+        "    long long aa0 = forge_counter_load(FORGE_CTR_ARR_ALLOCS);\n" +
+        "    long long af0 = forge_counter_load(FORGE_CTR_ARR_FREES);\n" +
+        "    pthread_t th[8];\n" +
+        "    for (int i = 0; i < 8; i++) pthread_create(&th[i], NULL, alloc_churn, NULL);\n" +
+        "    for (int i = 0; i < 8; i++) pthread_join(th[i], NULL);\n" +
+        "    /* Per iteration: copy_str 1 str alloc/free; split 1 str\n" +
+        "       alloc (the arena) and 2 str frees (the pieces), plus\n" +
+        "       1 array alloc/free for the [str] itself; mkarr 1 array\n" +
+        "       alloc/free. 8 threads x 20000 iterations. */\n" +
+        "    CHECK(forge_counter_load(FORGE_CTR_STR_ALLOCS) - sa0 == 320000,\n" +
+        "          \"alloc: str allocs %lld, want 320000\",\n" +
+        "          forge_counter_load(FORGE_CTR_STR_ALLOCS) - sa0);\n" +
+        "    CHECK(forge_counter_load(FORGE_CTR_STR_FREES) - sf0 == 480000,\n" +
+        "          \"alloc: str frees %lld, want 480000\",\n" +
+        "          forge_counter_load(FORGE_CTR_STR_FREES) - sf0);\n" +
+        "    CHECK(forge_counter_load(FORGE_CTR_ARR_ALLOCS) - aa0 == 320000,\n" +
+        "          \"alloc: arr allocs %lld, want 320000\",\n" +
+        "          forge_counter_load(FORGE_CTR_ARR_ALLOCS) - aa0);\n" +
+        "    CHECK(forge_counter_load(FORGE_CTR_ARR_FREES) - af0 == 320000,\n" +
+        "          \"alloc: arr frees %lld, want 320000\",\n" +
+        "          forge_counter_load(FORGE_CTR_ARR_FREES) - af0);\n" +
+        "    return fails;\n" +
+        "}\n" +
+        "\n" +
+        "/* Closure env churn on raw threads: inc/release of one\n" +
+        "   shared env, drop must run exactly once at the end. */\n" +
+        "static long long g_drops = 0;\n" +
+        "static void env_drop(void *env) {\n" +
+        "    __atomic_add_fetch(&g_drops, 1, __ATOMIC_ACQ_REL);\n" +
+        "    free(env);\n" +
+        "}\n" +
+        "static ForgeClosureEnv *g_env;\n" +
+        "static void *closure_churn(void *arg) {\n" +
+        "    (void)arg;\n" +
+        "    for (int i = 0; i < 20000; i++) {\n" +
+        "        forge_closure_inc(g_env);\n" +
+        "        forge_closure_release(g_env);\n" +
+        "    }\n" +
+        "    return NULL;\n" +
+        "}\n" +
+        "static int t_raw_closure_churn(void) {\n" +
+        "    g_env = (ForgeClosureEnv *)malloc(sizeof(ForgeClosureEnv));\n" +
+        "    g_env->ref = 1;\n" +
+        "    g_env->drop = env_drop;\n" +
+        "    pthread_t th[8];\n" +
+        "    for (int i = 0; i < 8; i++) pthread_create(&th[i], NULL, closure_churn, NULL);\n" +
+        "    for (int i = 0; i < 8; i++) pthread_join(th[i], NULL);\n" +
+        "    CHECK(g_env->ref == 1, \"closure: final refcount %lld, want 1\", g_env->ref);\n" +
+        "    CHECK(load_ll(&g_drops) == 0, \"closure: dropped early\");\n" +
+        "    forge_closure_release(g_env);\n" +
+        "    CHECK(load_ll(&g_drops) == 1, \"closure: drops %lld, want 1\",\n" +
+        "          load_ll(&g_drops));\n" +
+        "    return fails;\n" +
+        "}\n" +
+        "\n" +
+        "/* Cache-owner churn: the program entry runs through\n" +
+        "   forge_run_main (its worker thread owns the freelists and\n" +
+        "   churns small strings / split arenas / ref cells) while\n" +
+        "   raw threads allocate and free the same shapes. Exactly\n" +
+        "   one thread may touch the freelists. A second sequential\n" +
+        "   forge_run_main must reclaim ownership and also pass. */\n" +
+        "static int owner_main(int argc, char **argv) {\n" +
+        "    (void)argc; (void)argv;\n" +
+        "    if (!forge_cache_owner) {\n" +
+        "        printf(\"FAIL: owner: entry thread does not own caches\\n\");\n" +
+        "        return 3;\n" +
+        "    }\n" +
+        "    for (int i = 0; i < 20000; i++) {\n" +
+        "        char *s = forge_copy_str(\"name044,12345\");\n" +
+        "        ForgeStrArray parts = forge_split(s, \",\");\n" +
+        "        if (parts.len != 2 || strcmp(parts.data[0], \"name044\") != 0) {\n" +
+        "            printf(\"FAIL: owner parts corrupted\\n\");\n" +
+        "            return 3;\n" +
+        "        }\n" +
+        "        forge_str_array_free(parts);\n" +
+        "        forge_free_str(s);\n" +
+        "        ForgeIntArray a = mkarr(i);\n" +
+        "        forge_int_array_free(a);\n" +
+        "    }\n" +
+        "    return 0;\n" +
+        "}\n" +
+        "static int t_owner_cache(void) {\n" +
+        "    pthread_t th[8];\n" +
+        "    for (int i = 0; i < 8; i++) pthread_create(&th[i], NULL, alloc_churn, NULL);\n" +
+        "    char *argv[] = { (char *)\"probe\", NULL };\n" +
+        "    int rc = forge_run_main(owner_main, 1, argv);\n" +
+        "    for (int i = 0; i < 8; i++) pthread_join(th[i], NULL);\n" +
+        "    CHECK(rc == 0, \"owner: forge_run_main rc %d, want 0\", rc);\n" +
+        "    CHECK(forge_cache_owner == 0,\n" +
+        "          \"owner: calling thread became cache owner\");\n" +
+        "    rc = forge_run_main(owner_main, 1, argv);\n" +
+        "    CHECK(rc == 0, \"owner: second forge_run_main rc %d, want 0\", rc);\n" +
+        "    return fails;\n" +
+        "}\n" +
+        "\n" +
+        "int main(int argc, char **argv) {\n" +
+        "    if (argc < 2) { printf(\"usage: case\\n\"); return 2; }\n" +
+        "    if (!strcmp(argv[1], \"threads_refcount\")) return t_threads_refcount();\n" +
+        "    if (!strcmp(argv[1], \"raw_alloc_churn\")) return t_raw_alloc_churn();\n" +
+        "    if (!strcmp(argv[1], \"raw_closure_churn\")) return t_raw_closure_churn();\n" +
+        "    if (!strcmp(argv[1], \"owner_cache\")) return t_owner_cache();\n" +
+        "    printf(\"unknown case %s\\n\", argv[1]);\n" +
+        "    return 2;\n" +
+        "}\n",
+        "",
+        [
+"threads_refcount",
+"raw_alloc_churn",
+"raw_closure_churn",
+"owner_cache"
+],
+        [
+"",
+"",
+"",
+""
+],
+        [
+"0",
+"0",
+"0",
+"0"
+],
+        "");
+}
+
+fn main() -> int {
+    if test_gatefixl_raw_thread_v1() {
+        return 0;
+    }
+    return 1;
+}

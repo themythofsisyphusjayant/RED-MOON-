@@ -1881,15 +1881,15 @@ class CodegenExprMixin:
 
 
     def _gen_call_alloc_count(self, expr):
-        return ("__atomic_load_n(&forge_str_allocs, __ATOMIC_RELAXED)"
+        return ("forge_counter_load(FORGE_CTR_STR_ALLOCS)"
                 if expr.name == "alloc_count"
-                else "__atomic_load_n(&forge_str_frees, __ATOMIC_RELAXED)")
+                else "forge_counter_load(FORGE_CTR_STR_FREES)")
 
 
     def _gen_call_arr_alloc_count(self, expr):
-        return ("__atomic_load_n(&forge_arr_allocs, __ATOMIC_RELAXED)"
+        return ("forge_counter_load(FORGE_CTR_ARR_ALLOCS)"
                 if expr.name == "arr_alloc_count"
-                else "__atomic_load_n(&forge_arr_frees, __ATOMIC_RELAXED)")
+                else "forge_counter_load(FORGE_CTR_ARR_FREES)")
 
 
     def _gen_call_refcount(self, expr):

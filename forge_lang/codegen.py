@@ -1353,7 +1353,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             self.assign_counter += 1
             return (f"if ({var_code}.ref && forge_ref_dec({var_code}.ref) == 0) {{ "
                     f"for (long long {i} = 0; {i} < {var_code}.len; {i}++) {{ forge_closure_release({var_code}.data[{i}].env); }} "
-                    f"if ({var_code}.data) memset({var_code}.data, 0, (size_t){var_code}.cap * sizeof(*{var_code}.data)); free({var_code}.data); forge_arr_ref_free({var_code}.ref); forge_counter_inc(&forge_arr_frees); }}")
+                    f"if ({var_code}.data) memset({var_code}.data, 0, (size_t){var_code}.cap * sizeof(*{var_code}.data)); free({var_code}.data); forge_arr_ref_free({var_code}.ref); forge_counter_inc(FORGE_CTR_ARR_FREES); }}")
         # Nested array: refcount the outer, free each element array,
         # then the outer buffer.
         i = f"__forge_fi{self.assign_counter}"
@@ -1361,7 +1361,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
         inner_code = self.array_free_code(f"{var_code}.data[{i}]", inner)
         return (f"if ({var_code}.ref && forge_ref_dec({var_code}.ref) == 0) {{ "
                 f"for (long long {i} = 0; {i} < {var_code}.len; {i}++) {{ {inner_code} }} "
-                f"if ({var_code}.data) memset({var_code}.data, 0, (size_t){var_code}.cap * sizeof(*{var_code}.data)); free({var_code}.data); forge_arr_ref_free({var_code}.ref); forge_counter_inc(&forge_arr_frees); }}")
+                f"if ({var_code}.data) memset({var_code}.data, 0, (size_t){var_code}.cap * sizeof(*{var_code}.data)); free({var_code}.data); forge_arr_ref_free({var_code}.ref); forge_counter_inc(FORGE_CTR_ARR_FREES); }}")
 
     def struct_type_name(self, t):
         if is_readonly(t):
@@ -2230,7 +2230,7 @@ class Codegen(CodegenStmtMixin, CodegenExprMixin):
             if free_code:
                 self.emit(f"            {free_code}")
             self.emit("        }")
-            self.emit("        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); forge_arr_ref_free(a.ref); forge_counter_inc(&forge_arr_frees);")
+            self.emit("        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); forge_arr_ref_free(a.ref); forge_counter_inc(FORGE_CTR_ARR_FREES);")
             self.emit("    }")
             self.emit("}")
             self._emit_struct_get_set(name, arr_t)

@@ -135,6 +135,45 @@ static void forge_install_segv_handler(void) {
 #ifndef FORGE_MAIN_STACK_BYTES
 #define FORGE_MAIN_STACK_BYTES ((size_t)1024 * 1024 * 1024)
 #endif
+/* Small-block cache ownership (gate fix L, 2 Jan 2027): the
+   array ref-cell and small-string caches further down are
+   unsynchronized freelists, so exactly one thread may touch
+   them. That thread is identified positively, never by
+   elimination: forge_run_main claims ownership for the
+   thread that runs the program entry (its big-stack worker,
+   or the caller on the inline fallback) with one atomic
+   compare-exchange, and releases it when the entry returns.
+   Every other thread -- a spawned task, a raw pthread_create
+   or FFI thread that never went through a spawn API, a
+   second concurrent forge_run_main -- sees
+   forge_cache_owner == 0 and keeps the plain malloc/free
+   path. The previous test (forge_in_task == 0) named the
+   main thread by elimination, so a raw thread was mistaken
+   for it and raced the freelists. A nested forge_run_main
+   on the owner thread keeps the outer claim (claim returns
+   0, release is then a no-op); a sequential later run
+   reclaims. After a fork from a non-owner thread the claim
+   stays taken in the child and the caches simply stay off:
+   a performance loss, never a race. */
+static int forge_cache_claimed = 0;
+static _Thread_local int forge_cache_owner = 0;
+static int forge_cache_claim(void) {
+    if (forge_cache_owner) return 0;
+    int expected = 0;
+    if (__atomic_compare_exchange_n(&forge_cache_claimed,
+            &expected, 1, 0, __ATOMIC_ACQ_REL,
+            __ATOMIC_ACQUIRE)) {
+        forge_cache_owner = 1;
+        return 1;
+    }
+    return 0;
+}
+static void forge_cache_release(int claimed) {
+    if (!claimed) return;
+    forge_cache_owner = 0;
+    __atomic_store_n(&forge_cache_claimed, 0,
+                     __ATOMIC_RELEASE);
+}
 typedef int (*ForgeMainFn)(int, char **);
 typedef struct {
     ForgeMainFn fn;
@@ -149,7 +188,9 @@ static void *forge_main_thread(void *p) {
        on this thread still reports readably. */
     forge_install_segv_handler();
 #endif
+    int claimed = forge_cache_claim();
     a->rc = a->fn(a->argc, a->argv);
+    forge_cache_release(claimed);
     return NULL;
 }
 static int forge_run_main(ForgeMainFn fn, int argc, char **argv) {
@@ -186,7 +227,10 @@ static int forge_run_main(ForgeMainFn fn, int argc, char **argv) {
         if (stack_bytes <= (size_t)16 * 1024 * 1024) break;
         stack_bytes /= 4;
     }
-    return fn(argc, argv);
+    int claimed = forge_cache_claim();
+    int rc = fn(argc, argv);
+    forge_cache_release(claimed);
+    return rc;
 }
 
 static void forge_free_str_slow(char *p);
@@ -391,8 +435,6 @@ typedef struct { long long *data; long long len; long long cap; long long *ref; 
 typedef struct { double *data; long long len; long long cap; long long *ref; } ForgeFloatArray;
 typedef struct { bool *data; long long len; long long cap; long long *ref; } ForgeBoolArray;
 typedef struct { char **data; long long len; long long cap; long long *ref; } ForgeStrArray;
-static long long forge_arr_allocs = 0;
-static long long forge_arr_frees = 0;
 /* Weak-table mutex (audit item A): serializes weak_new /
    weak_upgrade / weak_sync / the last drop of an [int] array, and
    the table itself. Declared here because forge_int_array_free
@@ -408,38 +450,104 @@ static pthread_mutex_t forge_weak_mu = PTHREAD_MUTEX_INITIALIZER;
    are skipped entirely -- the common case for programs that
    never call weak_new. */
 static long long forge_weak_live = 0;
-/* Set on spawned-task threads (forge_spawn): the small-block
-   caches below (array ref cells here, small strings further
-   down) are main-thread only, so they need no locking and no
-   per-thread teardown; tasks keep plain malloc/free. */
+/* Set on spawned-task threads (forge_spawn): fail() on such
+   a thread ends just that task instead of the process. It
+   no longer gates the small-block caches -- a raw thread
+   also has forge_in_task == 0, so cache access is gated on
+   the positive forge_cache_owner claim above instead. */
 static __attribute__((unused)) _Thread_local int forge_in_task = 0;
-/* Single-thread fast path (perf slice, 1 Jan 2027): the analyzer
-   profile paid ~9 atomic read-modify-writes per CSV row (alloc/
-   free counters, array refcount) plus an ACQ_REL refcount drop,
-   each a lock-prefixed instruction, in a program that never
-   spawns a task. Until the first task is spawned there is
-   exactly one thread that can touch counters and refcounts, so
-   they are plain increments/decrements/loads. forge_ever_spawned
-   is set before every pthread_create that can run Qasida code
-   or touch runtime state (task start, parallel kernels); the
-   create synchronizes-with the new thread, so plain writes
-   before it happen-before the task's atomic ones, and after it
-   every thread (main included) uses the atomic forms. The flag
-   never clears: a joined task may have handed a value to a
-   channel or another task, so single-threadedness is not
-   re-provable. alloc_count/free_count still read the counters
-   with an atomic load, which is exact in both regimes. */
-static int forge_ever_spawned = 0;
-static FORGE_ALWAYS_INLINE void forge_counter_inc(long long *c) {
-    if (!forge_ever_spawned) { ++*c; return; }
-    __atomic_add_fetch(c, 1, __ATOMIC_RELAXED);
+/* Thread-safety contract (gate fix L, 2 Jan 2027):
+   array/closure refcounts, split-arena live counts and the
+   weak-live count are atomic on every thread, unconditionally,
+   and the alloc/free counters are sharded per thread (below).
+   The perf slice of 1 Jan 2027 made them plain operations
+   until the first spawned task (forge_ever_spawned, set
+   before the runtime's own pthread_create calls) to save
+   ~9 lock-prefixed instructions per analyzer CSV row. That
+   contract only covered threads the runtime itself spawns:
+   a raw pthread_create or FFI thread touching Qasida values
+   never armed the flag, so its plain increments/decrements
+   raced every other thread's, lost updates drove a refcount
+   to 0 with holders remaining, and forge_int_array_free
+   double-freed (tests/test_runtime_c_v1.fg
+   threads_refcount, ASan). No flag can repair that: checking
+   an atomic flag and then doing a plain operation still
+   races a thread that arms the flag between the check and
+   the operation, and interposing pthread_create cannot see
+   threads created by separately compiled FFI code, C++
+   std::thread, or platform APIs. So there is no flag: any
+   thread that holds a counted reference may clone, drop,
+   allocate and free Qasida values concurrently, and
+   alloc_count/free_count stay exact under that use.
+   Refcounts pay the atomic cost again; counters do not:
+   a global atomic counter pair measured far more than the
+   refcounts alone on the analyzer shape (locked operations
+   on two adjacent global cache lines), so each thread
+   increments its own shard and a read sums the shards.
+   The owned-string equality/copy wins from the perf slice
+   are unaffected. Callers
+   must still hand each thread its own counted reference
+   (clone before the handoff): concurrent use of one
+   uncounted copy is a caller race, as with any refcounted
+   API. */
+/* Alloc/free counters, sharded per thread: the increment is
+   a relaxed atomic store to the calling thread's own shard
+   (a plain store on x86/ARM, no lock prefix), and
+   forge_counter_load sums every shard with relaxed atomic
+   loads, so alloc_count/free_count/arr_alloc_count/
+   arr_free_count are exact at any quiescent point and never
+   lose an update under concurrent allocation. A shard is
+   allocated on a thread's first counted allocation or free,
+   published on a lock-free list, and never freed: counts
+   from exited threads persist, and retention is one padded
+   shard per thread that ever counted. The padding keeps
+   neighbouring shards off one cache line. */
+#define FORGE_CTR_STR_ALLOCS 0
+#define FORGE_CTR_STR_FREES 1
+#define FORGE_CTR_ARR_ALLOCS 2
+#define FORGE_CTR_ARR_FREES 3
+typedef struct ForgeCtrShard {
+    long long v[4];
+    struct ForgeCtrShard *next;
+    char pad[64 - 4 * sizeof(long long) - sizeof(void *)];
+} ForgeCtrShard;
+static ForgeCtrShard *forge_ctr_shards = NULL;
+static _Thread_local ForgeCtrShard *forge_ctr_mine = NULL;
+static ForgeCtrShard *forge_ctr_shard_slow(void) {
+    ForgeCtrShard *sh =
+        (ForgeCtrShard *)malloc(sizeof(ForgeCtrShard));
+    if (!sh) forge_fail("out of memory", FORGE_FAIL_OOM);
+    memset(sh, 0, sizeof(*sh));
+    ForgeCtrShard *head =
+        __atomic_load_n(&forge_ctr_shards, __ATOMIC_ACQUIRE);
+    for (;;) {
+        sh->next = head;
+        if (__atomic_compare_exchange_n(&forge_ctr_shards,
+                &head, sh, 0, __ATOMIC_ACQ_REL,
+                __ATOMIC_ACQUIRE))
+            break;
+    }
+    forge_ctr_mine = sh;
+    return sh;
+}
+static FORGE_ALWAYS_INLINE void forge_counter_inc(int idx) {
+    ForgeCtrShard *sh = forge_ctr_mine;
+    if (!sh) sh = forge_ctr_shard_slow();
+    __atomic_store_n(&sh->v[idx], sh->v[idx] + 1,
+                     __ATOMIC_RELAXED);
+}
+static long long forge_counter_load(int idx) {
+    long long total = 0;
+    ForgeCtrShard *sh =
+        __atomic_load_n(&forge_ctr_shards, __ATOMIC_ACQUIRE);
+    for (; sh; sh = sh->next)
+        total += __atomic_load_n(&sh->v[idx], __ATOMIC_RELAXED);
+    return total;
 }
 static FORGE_ALWAYS_INLINE long long forge_ref_dec(long long *ref) {
-    if (!forge_ever_spawned) return --*ref;
     return __atomic_sub_fetch(ref, 1, __ATOMIC_ACQ_REL);
 }
 static FORGE_ALWAYS_INLINE long long forge_ref_load(long long *ref) {
-    if (!forge_ever_spawned) return *ref;
     return __atomic_load_n(ref, __ATOMIC_ACQUIRE);
 }
 /* Array ref-cell freelist (perf slice, 31 Dec 2026): every
@@ -447,7 +555,7 @@ static FORGE_ALWAYS_INLINE long long forge_ref_load(long long *ref) {
    analyzer profile paid a malloc/free pair per split() result
    (and per array literal / fill / range) for 8 bytes. Freed
    cells (wiped first, zero-on-free retained) go onto a bounded
-   main-thread freelist and the next ref cell reuses one. A
+   cache-owner-thread freelist and the next ref cell reuses one. A
    cell only reaches the freelist at refcount 0 -- no holders
    remain, and for [int] forge_weak_dead_locked has already
    nulled any weak entry naming it -- so reuse cannot alias a
@@ -457,20 +565,20 @@ static long long *forge_ref_cache[256];
 static int forge_ref_cache_n = 0;
 static long long *forge_arr_ref_new(void) {
     long long *r;
-    if (!forge_in_task && forge_ref_cache_n > 0) {
+    if (forge_cache_owner && forge_ref_cache_n > 0) {
         r = forge_ref_cache[--forge_ref_cache_n];
     } else {
         r = (long long *)malloc(sizeof(long long));
         if (!r) forge_fail("out of memory", FORGE_FAIL_OOM);
     }
     *r = 1;
-    forge_counter_inc(&forge_arr_allocs);
+    forge_counter_inc(FORGE_CTR_ARR_ALLOCS);
     return r;
 }
 static void forge_arr_ref_free(long long *ref) {
     if (!ref) return;
     memset(ref, 0, sizeof(long long));
-    if (!forge_in_task && forge_ref_cache_n < 256) {
+    if (forge_cache_owner && forge_ref_cache_n < 256) {
         forge_ref_cache[forge_ref_cache_n++] = ref;
     } else {
         free(ref);
@@ -478,7 +586,6 @@ static void forge_arr_ref_free(long long *ref) {
 }
 static FORGE_ALWAYS_INLINE void forge_arr_inc(long long *ref) {
     if (!ref) return;
-    if (!forge_ever_spawned) { ++*ref; return; }
     __atomic_add_fetch(ref, 1, __ATOMIC_RELAXED);
 }
 static void forge_weak_dead(long long *ref);
@@ -488,27 +595,31 @@ static void forge_int_array_free(ForgeIntArray a) {
     /* The weak mutex serializes the last drop against a concurrent
        weak_upgrade (audit item A): without it, a thread could inc
        the refcount from 0 after this thread decided to free. */
-    /* The weak mutex is only needed when a weak entry exists or
-       another thread could upgrade one; the common no-weak,
-       never-spawned drop skips the lock entirely. forge_weak_live
-       is read plainly only in the never-spawned regime, where the
-       main thread is its only writer. */
-    int need_lock = forge_ever_spawned || forge_weak_live != 0;
+    /* The weak mutex is only needed when a weak entry exists
+       or is being registered (forge_weak_register increments
+       forge_weak_live before taking the mutex, so a nonzero
+       atomic load here covers both); the common no-weak drop
+       skips the lock entirely. A registration racing this
+       load for a different array needs no lock here, and one
+       for this array holds its own counted reference, so this
+       drop cannot be the last one. */
+    int need_lock =
+        __atomic_load_n(&forge_weak_live, __ATOMIC_ACQUIRE) != 0;
     if (need_lock) pthread_mutex_lock(&forge_weak_mu);
     if (forge_ref_dec(a.ref) == 0) {
         if (need_lock) forge_weak_dead_locked(a.ref);
         if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); }
         free(a.data);
         forge_arr_ref_free(a.ref);
-        forge_counter_inc(&forge_arr_frees);
+        forge_counter_inc(FORGE_CTR_ARR_FREES);
     }
     if (need_lock) pthread_mutex_unlock(&forge_weak_mu);
 }
 static void forge_float_array_free(ForgeFloatArray a) {
-    if (a.ref && forge_ref_dec(a.ref) == 0) { if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); } free(a.data); forge_arr_ref_free(a.ref); forge_counter_inc(&forge_arr_frees); }
+    if (a.ref && forge_ref_dec(a.ref) == 0) { if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); } free(a.data); forge_arr_ref_free(a.ref); forge_counter_inc(FORGE_CTR_ARR_FREES); }
 }
 static void forge_bool_array_free(ForgeBoolArray a) {
-    if (a.ref && forge_ref_dec(a.ref) == 0) { if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); } free(a.data); forge_arr_ref_free(a.ref); forge_counter_inc(&forge_arr_frees); }
+    if (a.ref && forge_ref_dec(a.ref) == 0) { if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); } free(a.data); forge_arr_ref_free(a.ref); forge_counter_inc(FORGE_CTR_ARR_FREES); }
 }
 static void forge_str_array_free(ForgeStrArray a) {
     if (a.ref && forge_ref_dec(a.ref) == 0) {
@@ -516,7 +627,7 @@ static void forge_str_array_free(ForgeStrArray a) {
         if (a.data) { memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); }
         free(a.data);
         forge_arr_ref_free(a.ref);
-        forge_counter_inc(&forge_arr_frees);
+        forge_counter_inc(FORGE_CTR_ARR_FREES);
     }
 }
 
@@ -678,9 +789,6 @@ FORGE_NORETURN_COLD static void forge_fail_oob_loc(const char *kind, long long i
     exit(1);
 }
 
-static long long forge_str_allocs = 0;
-static long long forge_str_frees = 0;
-
 /* Owned-string header (hardware slice, 30 Dec 2026): every OWNED
    str value (variable, parameter, field, element, fresh result)
    is a char* to NUL-terminated bytes with this header immediately
@@ -717,8 +825,8 @@ static long long forge_str_frees = 0;
    total == class size) and the last piece free returns the
    wiped block to the cache instead of free() -- the analyzer
    profile paid a malloc/free pair per CSV row for a ~96-byte
-   two-piece arena. Main thread only, like the cache itself;
-   a cached arena whose last piece is freed on a task thread
+   two-piece arena. Cache-owner thread only, like the cache
+   itself; a cached arena whose last piece is freed elsewhere
    is plain free()d (it is a real class-size malloc block). */
 #define FORGE_STR_MAGIC 0x5141534944415354ULL
 #define FORGE_STR_ARENA_MAGIC 0x5141534944414152ULL
@@ -732,10 +840,11 @@ static const ForgeStrHdr *forge_str_chdr(const char *p) { return ((const ForgeSt
    analyzer profile showed ~5 forge_copy_str + 4 other small
    string allocations per CSV row, each a malloc/free pair for
    a block of at most 128 bytes. Freed small blocks (wiped
-   first, zero-on-free retained) go onto a bounded main-thread
-   freelist by size class and the next small allocation reuses
-   one. Main thread only: spawned tasks (forge_in_task) keep
-   the plain malloc/free path, so the cache needs no locking
+   first, zero-on-free retained) go onto a bounded freelist
+   by size class and the next small allocation reuses one.
+   Cache-owner thread only (forge_cache_owner): every other
+   thread keeps the plain malloc/free path, so the cache
+   needs no locking
    and no per-thread teardown; retention is bounded at 128
    blocks per class (~47 KB). Blocks are allocated at class
    size, so a cached block always fits any request in its
@@ -745,7 +854,7 @@ static const ForgeStrHdr *forge_str_chdr(const char *p) { return ((const ForgeSt
    exact size that the same formula reproduces), so a block
    is never filed under a class larger than its allocation.
    Class-allocated blocks carry FORGE_STR_CACHE_MAGIC: a block
-   allocated exact-size in a task and freed on the main thread
+   allocated exact-size elsewhere and freed on the owner thread
    must not enter the cache (it may be smaller than its
    class), and a realloc-grown block resets to the plain
    magic for the same reason. */
@@ -765,7 +874,7 @@ static char *forge_str_new_cap(long long len, long long cap) {
     if (cap < 0 || (uint64_t)cap > (uint64_t)SIZE_MAX - sizeof(ForgeStrHdr) - 1)
         forge_fail("out of memory", FORGE_FAIL_OOM);
     size_t sz = sizeof(ForgeStrHdr) + (size_t)cap + 1;
-    int cls = forge_in_task ? -1 : forge_str_cache_class(sz);
+    int cls = forge_cache_owner ? forge_str_cache_class(sz) : -1;
     ForgeStrHdr *h = NULL;
     if (cls >= 0 && forge_str_cache_n[cls] > 0) {
         h = (ForgeStrHdr *)forge_str_cache[cls];
@@ -865,7 +974,7 @@ static char *forge_copy_str(const char *s) {
     size_t n = strlen(s);
     char *p = forge_str_new_cap((long long)n, (long long)n);
     memcpy(p, s, n + 1);
-    forge_counter_inc(&forge_str_allocs);
+    forge_counter_inc(FORGE_CTR_STR_ALLOCS);
     return p;
 }
 
@@ -888,7 +997,7 @@ static char *forge_copy_str_hdr(const char *s) {
     size_t n = (size_t)forge_str_chdr(s)->len;
     char *p = forge_str_new_cap((long long)n, (long long)n);
     memcpy(p, s, n + 1);
-    forge_counter_inc(&forge_str_allocs);
+    forge_counter_inc(FORGE_CTR_STR_ALLOCS);
     return p;
 }
 static FORGE_ALWAYS_INLINE int forge_str_eq_hdr(const char *a,
@@ -915,10 +1024,10 @@ static void forge_free_str_slow(char *p) {
             memset(p, 0, (size_t)ah->len + 1);
             memset((char *)ah - sizeof(void *), 0,
                    sizeof(void *) + sizeof(ForgeStrHdr));
-            forge_counter_inc(&forge_str_frees);
+            forge_counter_inc(FORGE_CTR_STR_FREES);
             if (forge_ref_dec(&ar->live) == 0) {
                 long long total = ar->total;
-                int cls = (ar->cached && !forge_in_task)
+                int cls = (ar->cached && forge_cache_owner)
                     ? forge_str_cache_class((size_t)total) : -1;
                 memset(ar, 0, (size_t)total);
                 if (cls >= 0 && forge_str_cache_n[cls] < 128) {
@@ -940,7 +1049,7 @@ static void forge_free_str_slow(char *p) {
            for grown strings too. */
         ForgeStrHdr *h = forge_str_hdr(p);
         size_t sz = sizeof(ForgeStrHdr) + (size_t)h->cap + 1;
-        int cls = (!forge_in_task && h->magic == FORGE_STR_CACHE_MAGIC)
+        int cls = (forge_cache_owner && h->magic == FORGE_STR_CACHE_MAGIC)
             ? forge_str_cache_class(sz) : -1;
         memset(p, 0, (size_t)h->cap + 1);
         memset(h, 0, sizeof(ForgeStrHdr));
@@ -951,7 +1060,7 @@ static void forge_free_str_slow(char *p) {
         } else {
             free(h);
         }
-        forge_counter_inc(&forge_str_frees);
+        forge_counter_inc(FORGE_CTR_STR_FREES);
     }
 }
 
@@ -1158,8 +1267,7 @@ static long long forge_weak_cap = 0;
    entry dead while holding it, so an upgrade can never resurrect
    an array that is being freed. */
 static long long forge_weak_register(ForgeIntArray a) {
-    if (!forge_ever_spawned) forge_weak_live++;
-    else __atomic_add_fetch(&forge_weak_live, 1, __ATOMIC_ACQ_REL);
+    __atomic_add_fetch(&forge_weak_live, 1, __ATOMIC_ACQ_REL);
     pthread_mutex_lock(&forge_weak_mu);
     long long id = -1;
     for (long long i = 0; i < forge_weak_len; i++) {
@@ -1184,8 +1292,7 @@ static long long forge_weak_register(ForgeIntArray a) {
 }
 static void forge_weak_sync(ForgeIntArray *a) {
     if (!a->ref) return;
-    if (!forge_ever_spawned ? forge_weak_live == 0
-        : __atomic_load_n(&forge_weak_live, __ATOMIC_ACQUIRE) == 0)
+    if (__atomic_load_n(&forge_weak_live, __ATOMIC_ACQUIRE) == 0)
         return;
     pthread_mutex_lock(&forge_weak_mu);
     for (long long i = 0; i < forge_weak_len; i++) {
@@ -1198,8 +1305,7 @@ static void forge_weak_dead_locked(long long *ref) {
     for (long long i = 0; i < forge_weak_len; i++) {
         ForgeWeakEntry *e = &forge_weak_table[i];
         if (e->alive && e->ref == ref) { e->alive = 0; e->ref = NULL;
-            if (!forge_ever_spawned) forge_weak_live--;
-            else __atomic_sub_fetch(&forge_weak_live, 1, __ATOMIC_ACQ_REL); }
+            __atomic_sub_fetch(&forge_weak_live, 1, __ATOMIC_ACQ_REL); }
     }
 }
 static void forge_weak_dead(long long *ref) {
@@ -1308,7 +1414,7 @@ static void FN##_reserve(ST *a, long long want) { \
     SYNC \
 }
 
-FORGE_ARRAY_HELPERS(long long, ForgeIntArray, forge_int, a->data[i], forge_weak_sync(a);, if ((!forge_ever_spawned && forge_weak_live != 0) || (forge_ever_spawned && __atomic_load_n(&forge_weak_live, __ATOMIC_ACQUIRE) != 0)) forge_weak_sync(a);)
+FORGE_ARRAY_HELPERS(long long, ForgeIntArray, forge_int, a->data[i], forge_weak_sync(a);, if (__atomic_load_n(&forge_weak_live, __ATOMIC_ACQUIRE) != 0) forge_weak_sync(a);)
 FORGE_ARRAY_HELPERS(double, ForgeFloatArray, forge_float, a->data[i], , )
 FORGE_ARRAY_HELPERS(bool, ForgeBoolArray, forge_bool, a->data[i], , )
 FORGE_ARRAY_HELPERS(char *, ForgeStrArray, forge_str, forge_copy_str(a->data[i]), , )
@@ -1896,7 +2002,7 @@ static int forge_run_command_argv(const char *prog, ForgeStrArray args) {
    a task thread, is a plain malloc. */
 static ForgeStrArena *forge_arena_new(size_t arena, long long *cached,
                                       long long *total) {
-    int cls = forge_in_task ? -1 : forge_str_cache_class(arena);
+    int cls = forge_cache_owner ? forge_str_cache_class(arena) : -1;
     ForgeStrArena *ar;
     if (cls >= 0) {
         if (forge_str_cache_n[cls] > 0) {
@@ -1937,7 +2043,7 @@ static ForgeStrArray forge_split(const char *s, const char *sep) {
        goes back to the cache and the general path below runs
        unchanged. Piece semantics and alloc_count accounting
        are identical to the general path. */
-    if (sl == 1 && !forge_in_task && total_len <= 64) {
+    if (sl == 1 && forge_cache_owner && total_len <= 64) {
         size_t block = forge_str_cache_sizes[4];
         ForgeStrArena *ar;
         if (forge_str_cache_n[4] > 0) {
@@ -1988,7 +2094,7 @@ static ForgeStrArray forge_split(const char *s, const char *sep) {
             out.data = (char **)malloc(sizeof(char *) * (size_t)pieces);
             if (!out.data) forge_fail("out of memory", FORGE_FAIL_OOM);
             memcpy(out.data, tmp, sizeof(char *) * (size_t)pieces);
-            forge_counter_inc(&forge_str_allocs);
+            forge_counter_inc(FORGE_CTR_STR_ALLOCS);
             return out;
         }
         memset(ar, 0, block);
@@ -2054,7 +2160,7 @@ static ForgeStrArray forge_split(const char *s, const char *sep) {
        counted exactly one string allocation per split (the
        final piece's forge_copy_str); frees still count per
        piece, as before. */
-    forge_counter_inc(&forge_str_allocs);
+    forge_counter_inc(FORGE_CTR_STR_ALLOCS);
     return out;
 }
 
@@ -2112,8 +2218,8 @@ static long long forge_thread_joined[1024];
    task's thread ends just that task and counts one panic here;
    fail() on the main thread still exits the process. A program
    reads the count with the panicked_tasks() builtin after a join. */
-/* forge_in_task is defined with the ref-cell cache above
-   (the caches need it); spawn wrappers set it per task. */
+/* forge_in_task is defined above; spawn wrappers set it
+   per task (panic boundary only, not cache gating). */
 static volatile long long forge_panicked_total = 0;
 
 static void forge_join_scope(long long start) {
@@ -2527,7 +2633,6 @@ static long long forge_task_start(long long h,
     ForgeTaskArg *a = (ForgeTaskArg *)malloc(sizeof(ForgeTaskArg));
     if (!a) forge_fail("out of memory", FORGE_FAIL_OOM);
     a->handle = h; a->arg = arg;
-    forge_ever_spawned = 1;
     pthread_t t;
     if (pthread_create(&t, NULL, fn, a) != 0)
         forge_fail("could not start worker thread", FORGE_FAIL_OTHER);
@@ -2545,7 +2650,6 @@ static long long forge_task_start(long long h,
 static long long forge_task_start_blob(long long h,
                                        void *(*fn)(void *),
                                        void *blob) {
-    forge_ever_spawned = 1;
     pthread_t t;
     if (pthread_create(&t, NULL, fn, blob) != 0)
         forge_fail("could not start worker thread", FORGE_FAIL_OTHER);
@@ -3245,7 +3349,6 @@ static double forge_parallel_dot(ForgeFloatArray a, ForgeFloatArray b) {
     if (a.len != b.len) forge_fail("parallel_dot: length mismatch", FORGE_FAIL_OTHER);
     if (a.len == 0) return 0.0;
     int nthreads = a.len < 4 ? (int)a.len : 4;
-    forge_ever_spawned = 1;
     pthread_t th[4];
     ForgeDotTask tasks[4];
     long long chunk = (a.len + nthreads - 1) / nthreads;
@@ -3279,7 +3382,6 @@ static ForgeFloatArray forge_parallel_matmul(ForgeFloatArray a, ForgeFloatArray 
     if (!out.data) forge_fail("out of memory", FORGE_FAIL_OOM);
     out.ref = forge_arr_ref_new();
     if (n == 0) return out;
-    forge_ever_spawned = 1;
     int nthreads = n < 4 ? (int)n : 4;
     pthread_t th[4];
     ForgeMatTask tasks[4];

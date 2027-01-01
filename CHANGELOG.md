@@ -8,6 +8,48 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Gate fix L: raw-thread runtime contract. The perf slice's
+  single-thread fast path made counters, array/closure
+  refcounts, split-arena live counts and the weak-live
+  count plain operations until the first spawned task
+  (`forge_ever_spawned`), and gated the small-block
+  freelists on `forge_in_task == 0`. A raw
+  `pthread_create` / FFI thread never armed the flag and
+  was mistaken for the main thread: plain inc/dec lost
+  updates and `forge_int_array_free` double-freed under
+  ASan (`test_runtime_c_v1` `threads_refcount`, standalone),
+  the freelists raced, and the alloc/free counters lost
+  updates. No flag can repair that (a check-then-plain
+  sequence races the thread arming the flag, and
+  interposing `pthread_create` cannot see separately
+  compiled FFI or platform threads), so the flag is gone:
+  refcounts, arena live counts and weak-live are atomic on
+  every thread unconditionally; alloc/free counters are
+  sharded per thread and summed on read, so
+  `alloc_count`/`free_count`/`arr_alloc_count`/
+  `arr_free_count` stay exact under concurrent allocation
+  without locked operations on global counter lines; and
+  the freelists are touched only by the one cache-owner
+  thread `forge_run_main` claims with a compare-exchange
+  (every other thread, raw or spawned, keeps plain
+  malloc/free; a second concurrent `forge_run_main` does
+  not share the caches, a sequential one reclaims them).
+  Callers must still hand each thread its own counted
+  reference. Price on the reconstructed analyzer shape
+  (2M CSV rows, split + digit validation + agg search,
+  interleaved child-CPU medians, identical output, heavy
+  parallel load): 0.409s before, 0.452s after (+10.5%);
+  making the counters global atomics instead measured
+  0.549s (+34%), and plain counters with atomic refcounts
+  0.409s, so the shard keeps most of the perf slice's
+  counter win while the refcounts pay the atomic cost.
+  Own test `tests/test_gatefixl_raw_thread_v1.fg` (raw
+  shared-value, allocation and closure churn plus
+  cache-owner churn, ASan; also ThreadSanitizer-clean
+  locally). Both compilers (counter read/increment
+  spellings), hosted compiler rebuilt, bootstrap parity
+  7/7.
+
 - Test migration batch 34 (last test_*.py):
   test_gatefixk_blas_shim_v1, which arrived after
   batch 33 was prepared, is Qasida-only (89 Python

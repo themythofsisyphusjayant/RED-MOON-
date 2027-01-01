@@ -5752,7 +5752,7 @@ fn cg_array_free_code(mut g0: HCodegen, var_code: str, typ: str) -> CGExpr {
         let n: int = g.assign_counter;
         g.assign_counter = g.assign_counter + 1;
         let tmp: str = "__forge_fi" + qasida_itoa(n);
-        let code: str = "if (" + var_code + ".ref && forge_ref_dec(" + var_code + ".ref) == 0) { for (long long " + tmp + " = 0; " + tmp + " < " + var_code + ".len; " + tmp + "++) { forge_closure_release(" + var_code + ".data[" + tmp + "].env); } if (" + var_code + ".data) memset(" + var_code + ".data, 0, (size_t)" + var_code + ".cap * sizeof(*" + var_code + ".data)); free(" + var_code + ".data); forge_arr_ref_free(" + var_code + ".ref); forge_counter_inc(&forge_arr_frees); }";
+        let code: str = "if (" + var_code + ".ref && forge_ref_dec(" + var_code + ".ref) == 0) { for (long long " + tmp + " = 0; " + tmp + " < " + var_code + ".len; " + tmp + "++) { forge_closure_release(" + var_code + ".data[" + tmp + "].env); } if (" + var_code + ".data) memset(" + var_code + ".data, 0, (size_t)" + var_code + ".cap * sizeof(*" + var_code + ".data)); free(" + var_code + ".data); forge_arr_ref_free(" + var_code + ".ref); forge_counter_inc(FORGE_CTR_ARR_FREES); }";
         return CGExpr { g: g, code: code };
     }
     // Nested array: refcount the outer, free each element array,
@@ -5763,7 +5763,7 @@ fn cg_array_free_code(mut g0: HCodegen, var_code: str, typ: str) -> CGExpr {
     let tmp: str = "__forge_fi" + qasida_itoa(n);
     let inner_out: CGExpr = cg_array_free_code(g, var_code + ".data[" + tmp + "]", inner);
     g = inner_out.g;
-    let code: str = "if (" + var_code + ".ref && forge_ref_dec(" + var_code + ".ref) == 0) { for (long long " + tmp + " = 0; " + tmp + " < " + var_code + ".len; " + tmp + "++) { " + inner_out.code + " } if (" + var_code + ".data) memset(" + var_code + ".data, 0, (size_t)" + var_code + ".cap * sizeof(*" + var_code + ".data)); free(" + var_code + ".data); forge_arr_ref_free(" + var_code + ".ref); forge_counter_inc(&forge_arr_frees); }";
+    let code: str = "if (" + var_code + ".ref && forge_ref_dec(" + var_code + ".ref) == 0) { for (long long " + tmp + " = 0; " + tmp + " < " + var_code + ".len; " + tmp + "++) { " + inner_out.code + " } if (" + var_code + ".data) memset(" + var_code + ".data, 0, (size_t)" + var_code + ".cap * sizeof(*" + var_code + ".data)); free(" + var_code + ".data); forge_arr_ref_free(" + var_code + ".ref); forge_counter_inc(FORGE_CTR_ARR_FREES); }";
     return CGExpr { g: g, code: code };
 }
 
@@ -9294,16 +9294,16 @@ fn cg_gen_call(mut g0: HCodegen, mut e: Node) -> CGExpr {
         return CGExpr { g: g, code: "forge_http_close(" + aout.code + ")" };
     }
     if e.name == "alloc_count" {
-        return CGExpr { g: g, code: "__atomic_load_n(&forge_str_allocs, __ATOMIC_RELAXED)" };
+        return CGExpr { g: g, code: "forge_counter_load(FORGE_CTR_STR_ALLOCS)" };
     }
     if e.name == "free_count" {
-        return CGExpr { g: g, code: "__atomic_load_n(&forge_str_frees, __ATOMIC_RELAXED)" };
+        return CGExpr { g: g, code: "forge_counter_load(FORGE_CTR_STR_FREES)" };
     }
     if e.name == "arr_alloc_count" {
-        return CGExpr { g: g, code: "__atomic_load_n(&forge_arr_allocs, __ATOMIC_RELAXED)" };
+        return CGExpr { g: g, code: "forge_counter_load(FORGE_CTR_ARR_ALLOCS)" };
     }
     if e.name == "arr_free_count" {
-        return CGExpr { g: g, code: "__atomic_load_n(&forge_arr_frees, __ATOMIC_RELAXED)" };
+        return CGExpr { g: g, code: "forge_counter_load(FORGE_CTR_ARR_FREES)" };
     }
     if e.name == "refcount" {
         // Read the array's holder count WITHOUT gaining a
@@ -13747,7 +13747,7 @@ fn cg_generate(mut g0: HCodegen, mut prog: Node) -> str {
                 g = cg_emit(g, "            " + fc.code);
             }
             g = cg_emit(g, "        }");
-            g = cg_emit(g, "        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); forge_arr_ref_free(a.ref); forge_counter_inc(&forge_arr_frees);");
+            g = cg_emit(g, "        if (a.data) memset(a.data, 0, (size_t)a.cap * sizeof(*a.data)); free(a.data); forge_arr_ref_free(a.ref); forge_counter_inc(FORGE_CTR_ARR_FREES);");
             g = cg_emit(g, "    }");
             g = cg_emit(g, "}");
             let mut si: int = 0;
