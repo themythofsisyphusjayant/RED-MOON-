@@ -44,11 +44,13 @@ from .fntypes import (
     fn_cap_row,
     fn_parts,
     fn_row,
+    fn_row_var,
     fn_type_string,
     is_fn_type,
     join_fn_type,
     lambda_cap_row,
     row_accepts,
+    row_carrier_args,
     strip_row,
 )
 from .generics import (
@@ -254,6 +256,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         self.current_fn = None
         self.current_file = ""  # file the function being checked lives in (Top-500 #48)
         self.current_type_params = []
+        self.current_row_params = []
         self.loop_depth = 0
         self.branch_depth = 0
         # Top-500 #62: labels of the enclosing labeled loops,
@@ -443,7 +446,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                      or (self._is_enum_type(inner)
                          and self.valid_type(inner))))
 
-    def _valid_fn_type(self, t, allow_row):
+    def _valid_fn_type(self, t, allow_row, allow_row_var=False):
         # Fn type (Top-500 #103): every param a valid value type
         # (not void, no union anywhere inside — a union nested in
         # a fn type would never get its C typedef emitted), the
@@ -453,6 +456,16 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         # recursive valid_type calls below.
         parts = fn_parts(t)
         if parts is None:
+            return False
+        row_var = fn_row_var(t)
+        if row_var is not None and not (
+                allow_row_var and row_var in getattr(
+                    self, "current_row_params", [])):
+            # A row variable is only a value type as the
+            # direct callback parameter type of its binder
+            # (row polymorphism v1): not in containers,
+            # return types, let annotations, lambda
+            # signatures, or another function's parameters.
             return False
         params, ret = parts
         needs, fails = fn_row(t)
@@ -492,7 +505,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             return False
         return ret == "void" or self.valid_type(ret)
 
-    def valid_type(self, t, allow_row=True):
+    def valid_type(self, t, allow_row=True, allow_row_var=False):
         if t in SCALARS:
             return True
         if t in self.current_type_params:
@@ -502,7 +515,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         if t in getattr(self, "newtypes", set()):
             return True
         if is_fn_type(t):
-            return self._valid_fn_type(t, allow_row)
+            return self._valid_fn_type(t, allow_row, allow_row_var)
         if is_union_type(t):
             # v1 unions: at least two distinct scalar members.
             members = union_members(t)
@@ -2846,6 +2859,70 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                     self._es_summary_members(resolved, "value"))
         return (fn.ret, "other", "", None)
 
+    def _es_fails_of_type(self, t):
+        """Error-set members of a callback fn type: the
+        declared fails row, TOP (None) when undeclared, or
+        the abstract sentinel {row:R} for a row variable."""
+        if not t or not is_fn_type(t):
+            return None
+        row_var = fn_row_var(t)
+        if row_var:
+            return frozenset([f"row:{row_var}"])
+        _needs, fails = fn_row(t)
+        if fails is None or fails == ["*"]:
+            return None
+        return frozenset(fails)
+
+    def _es_callback_fails(self, expr, arg_tuple=None):
+        """Fails row of a callback argument expression."""
+        if isinstance(expr, A.NamedArg):
+            expr = expr.expr
+        if arg_tuple is not None and is_fn_type(arg_tuple[0]):
+            return self._es_fails_of_type(arg_tuple[0])
+        if isinstance(expr, A.Var):
+            v = self._es_lookup(expr.name)
+            if v is not None:
+                return self._es_fails_of_type(v[0])
+            fn = self._es_fn_table.get(expr.name)
+            if fn is not None:
+                declared = getattr(fn, "fails", None)
+                return (frozenset(declared)
+                        if declared is not None else None)
+            return None
+        if isinstance(expr, A.Lambda):
+            declared = getattr(expr, "fails", None)
+            return (frozenset(declared)
+                    if declared is not None else None)
+        if isinstance(expr, A.FieldAccess) and arg_tuple is not None:
+            return None
+        return None
+
+    def _es_row_substitute(self, members, fn, call, arg_tuples):
+        """Bind a row-polymorphic callee's abstract fails
+        sentinel to the callback argument's fails row:
+        summary {Io, row:R} called with a fails {Parse}
+        callback contributes {Io, Parse}; an abstract
+        callback (row S) contributes {row:S}; an
+        undeclared callback widens to TOP."""
+        row_var = getattr(fn, "row_var", None)
+        if not row_var or members is None:
+            return members
+        sentinel = f"row:{row_var}"
+        if sentinel not in members:
+            return members
+        out = set(members) - {sentinel}
+        unwrapped = [a.expr if isinstance(a, A.NamedArg) else a
+                     for a in call.args]
+        by_id = {id(a): t for a, t in zip(unwrapped, arg_tuples)}
+        for carrier in row_carrier_args(
+                fn.params, row_var, call.args):
+            cb = self._es_callback_fails(
+                carrier, by_id.get(id(carrier)))
+            if cb is None:
+                return None
+            out |= cb
+        return frozenset(out)
+
     def _es_call(self, call):
         # Variant construction first (mirrors check_call order).
         if call.name in self.enum_variants:
@@ -2863,13 +2940,20 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         if fn is not None:
             # Direct call to a known function (a same-named function
             # wins over a same-named local, as in check_call).
-            for a in call.args:
-                self._es_expr(a)
+            arg_tuples = [self._es_expr(a) for a in call.args]
             self._es_callees.add(call.name)
             ret = fn.ret
             kind, enum = self._es_kind_of_type(ret)
             if kind == "result":
-                return (ret, "result", enum, self._es_summary_members(call.name, "error"))
+                members = self._es_summary_members(
+                    call.name, "error")
+                # A generic template has no summary (TOP);
+                # its concrete spec is what call.name names
+                # after checking, so this only widens for a
+                # genuinely unknown callee.
+                members = self._es_row_substitute(
+                    members, fn, call, arg_tuples)
+                return (ret, "result", enum, members)
             if kind == "enum":
                 return (ret, "enum", enum, self._es_summary_members(call.name, "value"))
             return (ret, "other", "", None)
@@ -2883,11 +2967,9 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             ret = parts[1] if parts else "?"
             kind, enum = self._es_kind_of_type(ret)
             # A declared fails row on the callback type is
-            # the exact error set; undeclared stays TOP.
-            _needs, fails = fn_row(lv[0])
-            members = (frozenset(fails)
-                       if fails is not None
-                       and fails != ["*"] else None)
+            # the exact error set; undeclared stays TOP; a
+            # row variable contributes its abstract sentinel.
+            members = self._es_fails_of_type(lv[0])
             return (ret, kind, enum, members)
         # Builtins (and anything unknown): never enum/Result-typed in
         # a set-bearing way. Walk args for `?`s.
@@ -2953,10 +3035,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             parts = fn_parts(ft)
             ret = parts[1] if parts else "?"
             kind, enum = self._es_kind_of_type(ret)
-            _needs, fails = fn_row(ft)
-            members = (frozenset(fails)
-                       if fails is not None
-                       and fails != ["*"] else None)
+            members = self._es_fails_of_type(ft)
             return (ret, kind, enum, members)
         # Top-500 #108: the checker stamped the resolved
         # callee (real or extension); its summary is the
@@ -3003,10 +3082,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         parts = fn_parts(ft) if ft and ft != "?" else None
         ret = parts[1] if parts else "?"
         kind, enum = self._es_kind_of_type(ret)
-        _needs, fails = fn_row(ft) if ft else ([], None)
-        members = (frozenset(fails)
-                   if fails is not None
-                   and fails != ["*"] else None)
+        members = self._es_fails_of_type(ft) if ft else None
         return (ret, kind, enum, members)
 
     def _es_walk_block(self, block):
@@ -3304,7 +3380,14 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 fn = self._es_fn_table.get(name)
                 return fn is None or fn.is_extern or fn.body is None \
                     or bool(getattr(fn, "type_params", None))
-            return entry[1] is None or variant in entry[1]
+            if entry[1] is None or variant in entry[1]:
+                return True
+            # A row-polymorphic callee's abstract sentinel:
+            # the variant may be bound through its callback.
+            fn = self._es_fn_table.get(name)
+            row_var = getattr(fn, "row_var", None) if fn else None
+            return bool(row_var
+                        and f"row:{row_var}" in entry[1])
         chain = [start]
         seen = {start}
         cur = start
@@ -3331,9 +3414,16 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         clause is checked on each concrete instantiation."""
         for fn in walkable:
             declared = getattr(fn, "fails", None)
-            if declared is None:
+            row_var = getattr(fn, "row_var", None)
+            if declared is None and not row_var:
                 continue
             rp = self._es_result_parts(fn.ret)
+            if rp is None and declared is None:
+                # Row clause only, non-Result return (map):
+                # the abstract fails row has no concrete
+                # set to check here; it binds at call sites
+                # whose return is set-bearing.
+                continue
             if rp is None:
                 raise ForgeError(
                     f"fails clause on '{fn.name}' needs a "
@@ -3341,23 +3431,43 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                     fn.line, fn.col)
             _t, err_t = rp
             base = self._es_enum_base(err_t)
+            if base is None and declared is None:
+                continue
             if base is None:
                 raise ForgeError(
                     f"fails clause on '{fn.name}' needs "
                     f"Result<T, E> with E an enum (got '{fn.ret}')",
                     fn.line, fn.col)
             variants = self.enums.get(base, [])
-            for v in declared:
+            for v in declared or []:
                 if v not in variants:
                     raise ForgeError(
                         f"fails clause on '{fn.name}' names '{v}', "
                         f"which is not a variant of {base}",
                         fn.line, fn.col)
+            declared = declared or []
             entry = self.error_sets.get(fn.name)
             members = entry[1] if entry is not None else None
+            if row_var and members is None:
+                # TOP summary (e.g. reduce returning its
+                # init parameter): the concrete part cannot
+                # be separated from the abstract row here.
+                # Sound to skip the definition check -- the
+                # TOP summary still rejects narrow fails
+                # clauses at every call site.
+                continue
             inferred = set(variants) if members is None else set(members)
+            # The function's own abstract row sentinel is
+            # covered by its row clause; a foreign sentinel
+            # (another function's row leaking here) is not.
+            own = f"row:{row_var}" if row_var else None
             missing = [v for v in variants
                        if v in inferred and v not in declared]
+            foreign = sorted(
+                m for m in inferred
+                if m.startswith("row:") and m != own)
+            if foreign and not missing:
+                missing = [foreign[0].replace("row:", "row ", 1)]
             if missing:
                 chain = self._fails_witness_chain(fn.name, missing[0])
                 raise ForgeError(
@@ -3413,7 +3523,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                     "Result<T, E> with E an enum (got "
                     f"'{lam.ret}')", lam.line, lam.col)
             variants = self.enums.get(base, [])
-            for v in declared:
+            for v in declared or []:
                 if v not in variants:
                     raise ForgeError(
                         f"fails clause on lambda names '{v}', "
@@ -3454,7 +3564,10 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
             return "{}"
         order = self.enums.get(enum, [])
         names = [v for v in order if v in members]
-        names += sorted(m for m in members if m not in order)
+        names += sorted(
+            m.replace("row:", "row ", 1)
+            if m.startswith("row:") else m
+            for m in members if m not in order)
         return "{" + ", ".join(names) + "}"
 
     def _es_dump(self):
@@ -4058,11 +4171,71 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                              "(code: int, pc: int) and return nothing",
                              fn.line, fn.col)
 
+    def _check_row_decl(self, fn):
+        """Row-polymorphism declaration shape (v1): at most
+        one row parameter, named by the trailing `row R`
+        clause, carried by at least one direct callback
+        parameter, with no default on a carrier. The
+        concrete capabilities/needs/fails clauses union
+        with R; each pass checks its concrete part plus
+        the abstract row."""
+        row_params = list(getattr(fn, "row_params", None) or [])
+        row_var = getattr(fn, "row_var", None)
+        if len(row_params) > 1:
+            raise ForgeError(
+                "only one row parameter is supported in v1 "
+                "(join callbacks under one row variable)",
+                fn.line, fn.col)
+        if row_params and row_params[0] in (
+                getattr(fn, "type_params", None) or []):
+            raise ForgeError(
+                f"row parameter '{row_params[0]}' clashes with "
+                f"the type parameter of the same name on "
+                f"'{fn.name}'",
+                fn.line, fn.col)
+        if row_var is not None and row_var not in row_params:
+            raise ForgeError(
+                f"row clause on '{fn.name}' names '{row_var}' "
+                f"but the function declares no row parameter "
+                f"'{row_var}' (write fn {fn.name}<row "
+                f"{row_var}>(...))",
+                fn.line, fn.col)
+        if row_params and row_var is None:
+            raise ForgeError(
+                f"row parameter '{row_params[0]}' on "
+                f"'{fn.name}' needs a trailing "
+                f"`row {row_params[0]}` clause declaring the "
+                f"function's row",
+                fn.line, fn.col)
+        if row_params:
+            defaults = getattr(fn, "defaults", None) or []
+            carriers = [
+                i for i, (_pn, pt) in enumerate(fn.params)
+                if fn_row_var(pt) == row_params[0]]
+            if not carriers:
+                raise ForgeError(
+                    f"row parameter '{row_params[0]}' on "
+                    f"'{fn.name}' must appear as "
+                    f"`row {row_params[0]}` on a callback "
+                    f"parameter type (fn(...) -> ... row "
+                    f"{row_params[0]})",
+                    fn.line, fn.col)
+            for i in carriers:
+                if i < len(defaults) and defaults[i] is not None:
+                    raise ForgeError(
+                        f"callback parameter "
+                        f"'{fn.params[i][0]}' carrying row "
+                        f"{row_params[0]} cannot have a "
+                        f"default argument in v1 (the row "
+                        f"binds at the call site)",
+                        fn.line, fn.col)
+
     def check_func(self, fn):
         # Save outer state: checking a generic instantiation can happen
         # in the middle of checking another function (a call site), and
         # must not wipe that function's scopes/return type.
         saved = (self.scopes, self.current_ret, self.current_fn, self.current_file, self.current_type_params,
+                 getattr(self, "current_row_params", []),
                  self.loop_depth, self.branch_depth, self.moved, self.unresolved,
                  self.moved_fields, self.loop_vars, self.pinned,
                  self._for_iterables, self._lambda_frames, self.label_stack,
@@ -4079,6 +4252,9 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 raise ForgeError(f"'{fn.name}' is a C keyword and cannot be used as a "
                                  f"function name; rename it", fn.line, fn.col)
             self.current_type_params = list(getattr(fn, "type_params", None) or [])
+            self.current_row_params = list(
+                getattr(fn, "row_params", None) or [])
+            self._check_row_decl(fn)
             self._in_generic_instantiation = bool(
                 getattr(fn, "_generic_instantiation", False))
             self._instantiation_deepen_params = getattr(
@@ -4098,7 +4274,16 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                 if pn in C_KEYWORDS:
                     raise ForgeError(f"'{pn}' is a C keyword and cannot be used as a "
                                      f"parameter name; rename it", fn.line, fn.col)
-                if not self.valid_type(pt) or pt == "void":
+                if not self.valid_type(pt, allow_row_var=True) or pt == "void":
+                    if fn_row_var(pt) is not None:
+                        raise ForgeError(
+                            f"row variable '{fn_row_var(pt)}' "
+                            f"in parameter type '{pt}' is not "
+                            f"declared by '{fn.name}' (write "
+                            f"fn {fn.name}<row "
+                            f"{fn_row_var(pt)}>(...) with a "
+                            f"trailing row {fn_row_var(pt)} "
+                            f"clause)", fn.line, fn.col)
                     raise ForgeError(f"parameter type '{pt}' is not a value type", fn.line, fn.col)
             # Top-500 #104: default arguments are literals in v1,
             # and their type must match the parameter (an int
@@ -4196,6 +4381,7 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                                          fn.line, fn.col)
         finally:
             self.scopes, self.current_ret, self.current_fn, self.current_file, self.current_type_params, \
+                self.current_row_params, \
                 self.loop_depth, self.branch_depth, self.moved, self.unresolved, \
                 self.moved_fields, self.loop_vars, self.pinned, \
                 self._for_iterables, self._lambda_frames, self.label_stack, \
@@ -4224,6 +4410,11 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
         fn type, so the typedef would be the wrong signature).
         """
         fn = self.funcs[name]
+        if getattr(fn, "row_params", None):
+            raise ForgeError(
+                f"row-polymorphic function '{name}' cannot be "
+                f"used as a value in v1; call it (the call "
+                f"binds the row)", line, col)
         if getattr(fn, "type_params", None):
             raise ForgeError(f"generic function '{name}' cannot be used as a value; "
                              f"call it (the call instantiates it)",
@@ -5241,6 +5432,11 @@ class Checker(CheckerStmtMixin, CheckerCallMixin):
                     raise ForgeError(f"duplicate function '{orig}'",
                                      fn.line, fn.col)
                 seen[ident] = fn
+                if getattr(fn, "row_params", None):
+                    raise ForgeError(
+                        f"row parameters are not supported on "
+                        f"overloaded function '{orig}' in v1",
+                        fn.line, fn.col)
                 if getattr(fn, "requires", None) is not None \
                         or getattr(fn, "ensures", None) is not None:
                     raise ForgeError(

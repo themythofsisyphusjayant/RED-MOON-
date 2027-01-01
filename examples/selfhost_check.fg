@@ -1284,7 +1284,11 @@ fn fn_type_ret(t: str) -> str {
 // Mirrors forge_lang/fntypes.py: the row is the trailing
 // ` capabilities { ... }` / ` needs { ... }` /
 // ` fails { ... }` after the return type, binding to the
-// innermost fn type it follows. fn_row_needs_csv gives
+// innermost fn type it follows, or the whole row as a
+// variable, ` row R` (row polymorphism: fn map<T, row R>
+// (xs: [T], f: fn(T) -> T row R) -> [T] row R; R binds
+// to the callback argument's whole row at the call site).
+// fn_row_needs_csv gives
 // the kinds csv ("" = none); fn_row_fails_csv gives the
 // variants csv, "" for an explicit fails {}, "*" for
 // absent/TOP (including the internal fails { * } marker);
@@ -1334,9 +1338,53 @@ fn fn_row_base(t: str, kw: str) -> str {
     return cand;
 }
 
+// Row variable of a fn type ("R" for `fn(T) -> T row R`),
+// or "" (Python fntypes.fn_row_var). Same innermost-
+// binding rule as the concrete groups: a ` row R` after a
+// fn-typed return belongs to the inner type unless a
+// concrete group precedes it.
+fn fn_row_var(t: str) -> str {
+    if !is_fn_type(t) {
+        return "";
+    }
+    let idx: int = fn_rfind(t, " row ");
+    if idx < 0 {
+        return "";
+    }
+    let tail: str = substr(t, idx + 5, len(t) - idx - 5);
+    if tail == "" || is_digit(substr(tail, 0, 1)) {
+        return "";
+    }
+    let mut i: int = 0;
+    while i < len(tail) {
+        let ch: str = substr(tail, i, 1);
+        if !is_alpha(ch) && !is_digit(ch) && ch != "_" {
+            return "";
+        }
+        i = i + 1;
+    }
+    let cand: str = substr(t, 0, idx);
+    let close: int = fn_type_close(cand);
+    if close < 0 {
+        return "";
+    }
+    let rest: str = trim_spaces(substr(cand, close + 1, len(cand) - close - 1));
+    if len(rest) < 2 || substr(rest, 0, 2) != "->" {
+        return "";
+    }
+    let ret: str = trim_spaces(substr(rest, 2, len(rest) - 2));
+    if is_fn_type(ret) && substr(cand, len(cand) - 1, 1) != "}" {
+        return "";
+    }
+    return tail;
+}
+
 fn fn_strip_row(t: str) -> str {
     if !is_fn_type(t) {
         return t;
+    }
+    if fn_row_var(t) != "" {
+        return substr(t, 0, fn_rfind(t, " row "));
     }
     return fn_row_base(fn_row_base(fn_row_base(t, "fails"), "needs"), "capabilities");
 }
@@ -1443,6 +1491,16 @@ fn fn_row_suffix(needs_csv: str, fails_csv: str, caps_csv: str) -> str {
     return out;
 }
 
+// Row suffix with a possible row variable (Python
+// fntypes.row_suffix row_var): a variable is the whole
+// row, concrete clauses never combine with it.
+fn fn_row_suffix_row(needs_csv: str, fails_csv: str, caps_csv: str, row_var: str) -> str {
+    if row_var != "" {
+        return " row " + row_var;
+    }
+    return fn_row_suffix(needs_csv, fails_csv, caps_csv);
+}
+
 fn fn_csv_subset(a_csv: str, b_csv: str) -> bool {
     if a_csv == "" {
         return true;
@@ -1460,6 +1518,18 @@ fn fn_csv_subset(a_csv: str, b_csv: str) -> bool {
 }
 
 fn fn_row_accepts(got: str, want: str) -> bool {
+    // Row variables (Python fntypes.row_accepts): an
+    // expected `row R` binds to any value row; a value
+    // `row R` is abstract and fits only an expected row
+    // covering every instantiation (needs all four kinds,
+    // capabilities/fails TOP), so an abstract callback
+    // cannot be laundered into a pure parameter.
+    if fn_row_var(want) != "" {
+        return true;
+    }
+    if fn_row_var(got) != "" {
+        return fn_csv_subset("fs,clock,stdio,env", fn_row_needs_csv(want)) && fn_row_caps_csv(want) == "!" && fn_row_fails_csv(want) == "*";
+    }
     if !fn_csv_subset(fn_row_needs_csv(got), fn_row_needs_csv(want)) {
         return false;
     }
@@ -1518,6 +1588,12 @@ fn fn_join_type(a: str, b: str) -> str {
     if fn_strip_row(a) != fn_strip_row(b) {
         return "";
     }
+    if fn_row_var(a) != "" || fn_row_var(b) != "" {
+        // Abstract row joined with anything: only the
+        // plain TOP spelling covers every instantiation
+        // (Python fntypes.join_fn_type).
+        return fn_strip_row(a);
+    }
     let needs: str = fn_csv_union(fn_row_needs_csv(a), fn_row_needs_csv(b));
     let a_caps: str = fn_row_caps_csv(a);
     let b_caps: str = fn_row_caps_csv(b);
@@ -1532,6 +1608,30 @@ fn fn_join_type(a: str, b: str) -> str {
         fails = fn_csv_union(a_fails, b_fails);
     }
     return fn_strip_row(a) + fn_row_suffix(needs, fails, caps);
+}
+
+// Row parameter / trailing row clause of a FuncDef node
+// (kind-65 kids, label "param" / "clause"), or "".
+fn fn_node_row_param(n: Node) -> str {
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        if n.kids[i].kind == 65 && n.kids[i].label == "param" {
+            return n.kids[i].sval;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn fn_node_row_var(n: Node) -> str {
+    let mut i: int = 0;
+    while i < len(n.kids) {
+        if n.kids[i].kind == 65 && n.kids[i].label == "clause" {
+            return n.kids[i].sval;
+        }
+        i = i + 1;
+    }
+    return "";
 }
 
 // Least element type both array-literal elements fit,
@@ -2115,7 +2215,7 @@ fn substitute_type(t: str, names: [str], types: [str]) -> str {
             out = out + substitute_type(params[j], names, types);
             j = j + 1;
         }
-        return out + ") -> " + substitute_type(ret, names, types) + fn_row_suffix(fn_row_needs_csv(t), fn_row_fails_csv(t), fn_row_caps_csv(t));
+        return out + ") -> " + substitute_type(ret, names, types) + fn_row_suffix_row(fn_row_needs_csv(t), fn_row_fails_csv(t), fn_row_caps_csv(t), fn_row_var(t));
     }
     // Otherwise substitute inside <...>, [...], (...).
     let lt: int = find_lt(t);
@@ -3519,6 +3619,9 @@ fn ovl_rename_prog(mut prog: Node) -> Node {
                 push(idents, ident);
                 if contract_clause(n, 55).kind == 55 || contract_clause(n, 56).kind == 56 {
                     fail_at(n.line, n.col, "contracts are not supported on overloaded function '" + base + "' in v1 (the contract prover resolves callees by name); move the clause to a non-overloaded helper");
+                }
+                if fn_node_row_param(n) != "" {
+                    fail_at(n.line, n.col, "row parameters are not supported on overloaded function '" + base + "' in v1");
                 }
                 q = q + 1;
             }
@@ -5068,7 +5171,7 @@ fn collect_defs(mut c0: HChecker, mut prog: Node) -> HChecker {
                 }
                 rj = rj + 1;
             }
-            push(c.func_rows, row_needs + ";" + row_fails + ";" + nd_fn_caps_csv(n));
+            push(c.func_rows, row_needs + ";" + row_fails + ";" + nd_fn_caps_csv(n) + ";" + fn_node_row_var(n) + ";" + fn_node_row_param(n));
             push(c.func_sigs, params + "=>" + n.sval);
             push(c.func_pnames, pnames);
             push(c.func_tparams, sp[1]);
@@ -5307,6 +5410,38 @@ fn func_tparams(c: HChecker, name: str) -> str {
     while i < len(c.func_names) {
         if c.func_names[i] == name {
             return c.func_tparams[i];
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+// Trailing row-clause variable / row parameter of a
+// function (func_rows fields 4 and 5), or "".
+fn func_row_var(c: HChecker, name: str) -> str {
+    let mut i: int = 0;
+    while i < len(c.func_names) {
+        if c.func_names[i] == name && i < len(c.func_rows) {
+            let parts: [str] = split(c.func_rows[i], ";");
+            if len(parts) > 3 {
+                return parts[3];
+            }
+            return "";
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn func_row_param(c: HChecker, name: str) -> str {
+    let mut i: int = 0;
+    while i < len(c.func_names) {
+        if c.func_names[i] == name && i < len(c.func_rows) {
+            let parts: [str] = split(c.func_rows[i], ";");
+            if len(parts) > 4 {
+                return parts[4];
+            }
+            return "";
         }
         i = i + 1;
     }
@@ -6304,6 +6439,9 @@ fn check_expr_inner(mut c0: HChecker, mut n: Node) -> COut {
             }
         }
         if !var_known(c, n.name) && func_sig(c, n.name) != "" {
+            if func_row_param(c, n.name) != "" {
+                fail_at(n.line, n.col, "row-polymorphic function '" + n.name + "' cannot be used as a value in v1; call it (the call binds the row)");
+            }
             if func_tparams(c, n.name) != "" {
                 fail_at(n.line, n.col, "generic function '" + n.name + "' cannot be used as a value; call it (the call instantiates it)");
             }
@@ -11106,11 +11244,53 @@ fn check_func(mut c0: HChecker, mut fn_node: Node, file: str) -> HChecker {
     if sp[1] != "" {
         ftp = split(sp[1], "~");
     }
+    // Row-polymorphism declaration shape (v1, Python
+    // _check_row_decl): the row parameter is named by the
+    // trailing `row R` clause, carried by at least one
+    // direct callback parameter, with no default on a
+    // carrier and no clash with a type parameter. Runs
+    // for generic templates too (their bodies are checked
+    // only on instantiation, the declaration always is).
+    let row_param: str = fn_node_row_param(fn_node);
+    let row_var: str = fn_node_row_var(fn_node);
+    if row_param != "" && str_in_arr(row_param, ftp) {
+        fail_at(fn_node.line, fn_node.col, "row parameter '" + row_param + "' clashes with the type parameter of the same name on '" + sp[0] + "'");
+    }
+    if row_var != "" && row_var != row_param {
+        fail_at(fn_node.line, fn_node.col, "row clause on '" + sp[0] + "' names '" + row_var + "' but the function declares no row parameter '" + row_var + "' (write fn " + sp[0] + "<row " + row_var + ">(...))");
+    }
+    if row_param != "" && row_var == "" {
+        fail_at(fn_node.line, fn_node.col, "row parameter '" + row_param + "' on '" + sp[0] + "' needs a trailing `row " + row_param + "` clause declaring the function's row");
+    }
+    if row_param != "" {
+        let mut carriers: int = 0;
+        let mut ci: int = 0;
+        while ci < len(fn_node.kids) {
+            let ck: Node = fn_node.kids[ci];
+            if ck.kind == 43 && fn_row_var(ck.sval) == row_param {
+                carriers = carriers + 1;
+                if len(ck.kids) > 0 {
+                    fail_at(fn_node.line, fn_node.col, "callback parameter '" + ck.name + "' carrying row " + row_param + " cannot have a default argument in v1 (the row binds at the call site)");
+                }
+            }
+            ci = ci + 1;
+        }
+        if carriers == 0 {
+            fail_at(fn_node.line, fn_node.col, "row parameter '" + row_param + "' on '" + sp[0] + "' must appear as `row " + row_param + "` on a callback parameter type (fn(...) -> ... row " + row_param + ")");
+        }
+    }
     let mut pi: int = 0;
     while pi < len(fn_node.kids) {
         let k: Node = fn_node.kids[pi];
         if k.kind == 43 {
-            if !hc_valid_type(c, k.sval, ftp) || k.sval == "void" {
+            let mut ptype: str = k.sval;
+            if fn_row_var(ptype) != "" {
+                if fn_row_var(ptype) != row_param {
+                    fail_at(fn_node.line, fn_node.col, "row variable '" + fn_row_var(ptype) + "' in parameter type '" + ptype + "' is not declared by '" + sp[0] + "' (write fn " + sp[0] + "<row " + fn_row_var(ptype) + ">(...) with a trailing row " + fn_row_var(ptype) + " clause)");
+                }
+                ptype = fn_strip_row(ptype);
+            }
+            if !hc_valid_type(c, ptype, ftp) || k.sval == "void" {
                 fail_at(fn_node.line, fn_node.col, "parameter type '" + k.sval + "' is not a value type");
             }
         }
@@ -12152,6 +12332,16 @@ fn hc_valid_type_row(c: HChecker, t: str, tparams: [str], allow_row: bool) -> bo
         return true;
     }
     if is_fn_type(t) {
+        if fn_row_var(t) != "" {
+            // A row variable is only a value type as the
+            // direct callback parameter type of its binder
+            // (row polymorphism v1; check_func validates
+            // that one position on the stripped type): not
+            // in containers, return types, let annotations,
+            // lambda signatures, or another function's
+            // parameters.
+            return false;
+        }
         // Fn type (Top-500 #103): every param a valid value type
         // (not void, no union anywhere inside — a union nested in
         // a fn type would never get its C typedef emitted), the ret
@@ -13025,6 +13215,162 @@ fn es_expr(mut c0: HChecker, mut n: Node) -> ESOut {
     return ESOut { c: c, e: ESExpr { typ: "?", kind: "other", enm: "", set: "TOP" } };
 }
 
+// Error-set members of a callback fn type: the declared
+// fails row, TOP when undeclared, or the abstract
+// sentinel "row:R" for a row variable (Python
+// _es_fails_of_type).
+fn es_fails_of_type(t: str) -> str {
+    if !is_fn_type(t) {
+        return "TOP";
+    }
+    if fn_row_var(t) != "" {
+        return "row:" + fn_row_var(t);
+    }
+    let csv: str = fn_row_fails_csv(t);
+    if csv == "*" {
+        return "TOP";
+    }
+    if csv == "" {
+        return "";
+    }
+    return es_join(split(csv, ","));
+}
+
+// Fails row of a callback argument expression (Python
+// _es_callback_fails): the walked arg type first, then a
+// local's type, a named function's declared fails clause,
+// or a lambda's fails clause; anything else widens TOP.
+fn es_callback_fails(c: HChecker, expr: Node, arg_typ: str) -> str {
+    if is_fn_type(arg_typ) {
+        return es_fails_of_type(arg_typ);
+    }
+    if expr.kind == 34 {
+        let lv: ESExpr = es_loc_lookup(c, expr.name);
+        if lv.typ != "" {
+            return es_fails_of_type(lv.typ);
+        }
+        let mut fi: int = 0;
+        while fi < len(c.func_names) {
+            if c.func_names[fi] == expr.name && fi < len(c.func_rows) {
+                let parts: [str] = split(c.func_rows[fi], ";");
+                if parts[1] == "*" {
+                    return "TOP";
+                }
+                if parts[1] == "" {
+                    return "";
+                }
+                return es_join(split(parts[1], ","));
+            }
+            fi = fi + 1;
+        }
+        return "TOP";
+    }
+    if expr.kind == 47 {
+        let declared: str = lam_label_seg(expr.label, "fails");
+        if declared == "!" {
+            return "TOP";
+        }
+        if declared == "" {
+            return "";
+        }
+        return es_join(split(declared, ","));
+    }
+    return "TOP";
+}
+
+// Bind a row-polymorphic callee's abstract fails sentinel
+// to the callback argument's fails row (Python
+// _es_row_substitute): summary {Io, row:R} called with a
+// fails {Parse} callback contributes {Io, Parse}; an
+// abstract callback (row S) contributes {row:S}; an
+// undeclared callback widens to TOP. Carrier arguments
+// are matched to parameters positionally / by name.
+fn es_row_substitute(c: HChecker, members: str, callee_name: str, mut call: Node, arg_typs: [str]) -> str {
+    let row_var: str = func_row_var(c, callee_name);
+    if row_var == "" || members == "TOP" {
+        return members;
+    }
+    let sentinel: str = "row:" + row_var;
+    if !es_has(members, sentinel) {
+        return members;
+    }
+    let sig: str = func_sig(c, callee_name);
+    let mut ai: int = -1;
+    let mut si: int = 0;
+    while si + 1 < len(sig) {
+        if substr(sig, si, 2) == "=>" {
+            ai = si;
+        }
+        si = si + 1;
+    }
+    if ai < 0 {
+        return "TOP";
+    }
+    let param_part: str = substr(sig, 0, ai);
+    let mut params: [str] = [];
+    if param_part != "" {
+        params = split(param_part, "~");
+    }
+    let pnames: [str] = func_param_names(c, callee_name);
+    let mut supplied_names: [str] = [];
+    let mut supplied_idx: [int] = [];
+    let mut pos: int = 0;
+    let mut j: int = 0;
+    while j < len(call.kids) {
+        let mut a: Node = call.kids[j];
+        if a.kind == 54 {
+            push(supplied_names, a.name);
+            push(supplied_idx, j);
+        } else {
+            if pos < len(pnames) {
+                push(supplied_names, pnames[pos]);
+                push(supplied_idx, j);
+            }
+            pos = pos + 1;
+        }
+        j = j + 1;
+    }
+    let mut out: str = "";
+    let parts: [str] = split(members, "~");
+    let mut mi: int = 0;
+    while mi < len(parts) {
+        if parts[mi] != sentinel {
+            out = es_union(out, parts[mi]);
+        }
+        mi = mi + 1;
+    }
+    let mut pi: int = 0;
+    while pi < len(params) && pi < len(pnames) {
+        if fn_row_var(params[pi]) == row_var {
+            let mut arg_idx: int = -1;
+            let mut qi: int = 0;
+            while qi < len(supplied_names) {
+                if supplied_names[qi] == pnames[pi] {
+                    arg_idx = supplied_idx[qi];
+                }
+                qi = qi + 1;
+            }
+            if arg_idx >= 0 {
+                let mut carrier: Node = call.kids[arg_idx];
+                if carrier.kind == 54 {
+                    carrier = carrier.kids[0];
+                }
+                let mut arg_typ: str = "?";
+                if arg_idx < len(arg_typs) {
+                    arg_typ = arg_typs[arg_idx];
+                }
+                let cb: str = es_callback_fails(c, carrier, arg_typ);
+                if cb == "TOP" {
+                    return "TOP";
+                }
+                out = es_union(out, cb);
+            }
+        }
+        pi = pi + 1;
+    }
+    return out;
+}
+
 fn es_call(mut c0: HChecker, mut n: Node) -> ESOut {
     let mut c: HChecker = c0;
     // Variant construction first (mirrors check_call order).
@@ -13096,7 +13442,8 @@ fn es_call(mut c0: HChecker, mut n: Node) -> ESOut {
             if func_tparams(c, callee_name) != "" {
                 return ESOut { c: c, e: ESExpr { typ: ret, kind: "result", enm: enm, set: "TOP" } };
             }
-            return ESOut { c: c, e: ESExpr { typ: ret, kind: "result", enm: enm, set: es_summary_members(c, callee_name, "S") } };
+            let members: str = es_row_substitute(c, es_summary_members(c, callee_name, "S"), callee_name, n, arg_typs);
+            return ESOut { c: c, e: ESExpr { typ: ret, kind: "result", enm: enm, set: members } };
         }
         if kind == "enum" {
             if func_tparams(c, callee_name) != "" {
@@ -13120,14 +13467,7 @@ fn es_call(mut c0: HChecker, mut n: Node) -> ESOut {
             i = i + 1;
         }
         let ret: str = fn_type_ret(lv.typ);
-        let row_fails: str = fn_row_fails_csv(lv.typ);
-        let mut row_set: str = "TOP";
-        if row_fails != "*" {
-            row_set = es_join(split(row_fails, ","));
-            if row_fails == "" {
-                row_set = "";
-            }
-        }
+        let row_set: str = es_fails_of_type(lv.typ);
         return ESOut { c: c, e: ESExpr { typ: ret, kind: es_kind_of(c, ret), enm: es_enum_of(c, ret), set: row_set } };
     }
     let mut i: int = 0;
@@ -13260,14 +13600,7 @@ fn es_methodcall(mut c0: HChecker, mut n: Node) -> ESOut {
         let ft: str = field_call_type(c, bt, n.name);
         if ft != "" {
             let ret: str = fn_type_ret(ft);
-            let row_fails: str = fn_row_fails_csv(ft);
-            let mut row_set: str = "TOP";
-            if row_fails != "*" {
-                row_set = es_join(split(row_fails, ","));
-                if row_fails == "" {
-                    row_set = "";
-                }
-            }
+            let row_set: str = es_fails_of_type(ft);
             return ESOut { c: c, e: ESExpr { typ: ret, kind: es_kind_of(c, ret), enm: es_enum_of(c, ret), set: row_set } };
         }
     }
@@ -13310,14 +13643,7 @@ fn es_indirectcall(mut c0: HChecker, mut n: Node) -> ESOut {
     // it is known.
     if is_fn_type(cal.e.typ) {
         let ret: str = fn_type_ret(cal.e.typ);
-        let row_fails: str = fn_row_fails_csv(cal.e.typ);
-        let mut row_set: str = "TOP";
-        if row_fails != "*" {
-            row_set = es_join(split(row_fails, ","));
-            if row_fails == "" {
-                row_set = "";
-            }
-        }
+        let row_set: str = es_fails_of_type(cal.e.typ);
         return ESOut { c: c, e: ESExpr { typ: ret, kind: es_kind_of(c, ret), enm: es_enum_of(c, ret), set: row_set } };
     }
     return ESOut { c: c, e: ESExpr { typ: "?", kind: "other", enm: "", set: "TOP" } };
@@ -13893,7 +14219,8 @@ fn es_fails_witness(c: HChecker, start: str, variant: str) -> str {
             }
             if !already {
                 let summary: str = es_summary_members(c, callees[ci], "S");
-                if summary == "TOP" || es_has(summary, variant) {
+                let callee_row: str = func_row_var(c, callees[ci]);
+                if summary == "TOP" || es_has(summary, variant) || (callee_row != "" && es_has(summary, "row:" + callee_row)) {
                     nxt = callees[ci];
                 }
             }
@@ -13927,13 +14254,26 @@ fn es_check_fails(mut c0: HChecker, mut prog: Node, keys: [str]) -> HChecker {
                 }
                 i = i + 1;
             }
-            if have_fails {
+            let row_var: str = fn_node_row_var(fn_node);
+            if have_fails || row_var != "" {
                 let ret: str = fn_node.sval;
                 let err_t: str = es_result_err(ret);
+                if err_t == "" && !have_fails {
+                    // Row clause only, non-Result return
+                    // (map): the abstract fails row binds
+                    // at set-bearing call sites; nothing
+                    // concrete to check here.
+                    ki = ki + 1;
+                    continue;
+                }
                 if err_t == "" {
                     fail_at(fn_node.line, fn_node.col, "fails clause on '" + name + "' needs a Result<T, E> return type (got '" + ret + "')");
                 }
                 let base: str = es_enum_base(c, err_t);
+                if base == "" && !have_fails {
+                    ki = ki + 1;
+                    continue;
+                }
                 if base == "" {
                     fail_at(fn_node.line, fn_node.col, "fails clause on '" + name + "' needs Result<T, E> with E an enum (got '" + ret + "')");
                 }
@@ -13957,6 +14297,15 @@ fn es_check_fails(mut c0: HChecker, mut prog: Node, keys: [str]) -> HChecker {
                     }
                     ri = ri + 1;
                 }
+                if row_var != "" && set == "TOP" {
+                    // TOP summary (e.g. reduce returning
+                    // its init): sound to skip the
+                    // definition check -- the TOP summary
+                    // still rejects narrow fails clauses
+                    // at every call site.
+                    ki = ki + 1;
+                    continue;
+                }
                 let mut missing: str = "";
                 let mut vi: int = 0;
                 while vi < len(variants) && missing == "" {
@@ -13965,8 +14314,23 @@ fn es_check_fails(mut c0: HChecker, mut prog: Node, keys: [str]) -> HChecker {
                     }
                     vi = vi + 1;
                 }
+                let mut witness_variant: str = missing;
+                if missing == "" && set != "TOP" && set != "" {
+                    // The function's own abstract sentinel
+                    // is covered by its row clause; a
+                    // foreign sentinel is not.
+                    let set_parts: [str] = split(set, "~");
+                    let mut spi: int = 0;
+                    while spi < len(set_parts) && missing == "" {
+                        if starts_with(set_parts[spi], "row:") && set_parts[spi] != "row:" + row_var {
+                            witness_variant = set_parts[spi];
+                            missing = "row " + substr(set_parts[spi], 4, len(set_parts[spi]) - 4);
+                        }
+                        spi = spi + 1;
+                    }
+                }
                 if missing != "" {
-                    fail_at(fn_node.line, fn_node.col, "fails clause on '" + name + "' does not declare '" + missing + "' (inferred error set " + es_format_set(c, base, set) + " is not covered by fails {" + es_join_comma(declared) + "}; witness: " + es_fails_witness(c, name, missing) + ")");
+                    fail_at(fn_node.line, fn_node.col, "fails clause on '" + name + "' does not declare '" + missing + "' (inferred error set " + es_format_set(c, base, set) + " is not covered by fails {" + es_join_comma(declared) + "}; witness: " + es_fails_witness(c, name, witness_variant) + ")");
                 }
             }
         }
@@ -14106,7 +14470,11 @@ fn es_format_set(c: HChecker, enm: str, set: str) -> str {
     let mut j: int = 0;
     while j < len(parts) {
         if !es_has(es_join(variants), parts[j]) {
-            push(names, parts[j]);
+            if starts_with(parts[j], "row:") {
+                push(names, "row " + substr(parts[j], 4, len(parts[j]) - 4));
+            } else {
+                push(names, parts[j]);
+            }
         }
         j = j + 1;
     }
@@ -14403,7 +14771,16 @@ fn tc_dump(mut c0: HChecker, mut prog: Node) -> HChecker {
 // (`capabilities none` + provide MemFs proves no real IO).
 // Service handles cannot escape: return/store/capture/
 // spawn/defer/pass of the kind name is a named error with
-// the same message as the Python compiler. Runs at
+// the same message as the Python compiler. Row
+// polymorphism: map<T, row R> binds R to the callback's
+// row at the call site; the callback closure captures
+// its provider at creation (the call site), so no
+// provider is needed in map itself and the per-kind
+// map_fs family is only the concrete spelling. An
+// abstract row-R callback may be passed, let-bound and
+// called inside its binder, but storing, returning,
+// spawning, deferring or capturing it escapes (sentinel
+// "row:R" below). Runs at
 // check_program entry and in compile_to_c, before the
 // generator desugar; with no needs/provide in the tree
 // the program is returned untouched. The NeedsTable /
@@ -14607,6 +14984,46 @@ fn nd_escape(kind: str, ctx: str, line: int, col: int) {
     fail_at(line, col, "service '" + kind + "' cannot escape its provide scope (" + ctx + ")");
 }
 
+fn nd_row_escape(sentinel: str, ctx: str, line: int, col: int) {
+    fail_at(line, col, "callback row '" + substr(sentinel, 4, len(sentinel) - 4) + "' cannot escape its provide scope (" + ctx + "): its needs bind only at the row-polymorphic call site");
+}
+
+// The "row:R" sentinel in a kinds csv, or "".
+fn nd_row_sentinel(kinds_csv: str) -> str {
+    if kinds_csv == "" {
+        return "";
+    }
+    let kinds: [str] = split(kinds_csv, ",");
+    let mut i: int = 0;
+    while i < len(kinds) {
+        if starts_with(kinds[i], "row:") {
+            return kinds[i];
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+// Kinds csv without any row sentinel (concrete kinds only).
+fn nd_concrete_kinds(kinds_csv: str) -> str {
+    if kinds_csv == "" {
+        return "";
+    }
+    let kinds: [str] = split(kinds_csv, ",");
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(kinds) {
+        if !starts_with(kinds[i], "row:") {
+            if out != "" {
+                out = out + ",";
+            }
+            out = out + kinds[i];
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
 fn nd_type_of(t: NeedsTable, st: NeedsState, expr: Node) -> str {
     if expr.kind == 31 { return expr.name; }
     if expr.kind == 35 {
@@ -14706,6 +15123,9 @@ fn nd_row_needs_csv(t: NeedsTable, st: NeedsState, expr: Node) -> str {
         }
         let typ: str = nd_local_type(st, expr.name);
         if typ != "" {
+            if fn_row_var(typ) != "" {
+                return "row:" + fn_row_var(typ);
+            }
             return fn_row_needs_csv(typ);
         }
         return "";
@@ -14725,11 +15145,18 @@ fn nd_check_row_escape(t: NeedsTable, st: NeedsState, expr: Node) {
         return;
     }
     let kinds: [str] = split(kinds_csv, ",");
+    let sentinel: str = nd_row_sentinel(kinds_csv);
     if st.capture && !fn_csv_subset(kinds_csv, st.lambda_needs) {
+        if sentinel != "" {
+            nd_row_escape(sentinel, "capture", expr.line, expr.col);
+        }
         nd_escape(kinds[0], "capture", expr.line, expr.col);
     }
     if st.ctx == "pass" || st.ctx == "let" || st.ctx == "use" || st.ctx == "call" {
         return;
+    }
+    if sentinel != "" {
+        nd_row_escape(sentinel, st.ctx, expr.line, expr.col);
     }
     if st.ctx == "return" && fn_csv_subset(kinds_csv, t.current_ret_needs) {
         return;
@@ -14761,7 +15188,10 @@ fn nd_has_row(n: Node) -> bool {
     if n.kind == 47 && lam_label_seg(n.label, "needs") != "!" {
         return true;
     }
-    if (n.kind == 2 || n.kind == 43 || n.kind == 10) && fn_row_needs_csv(n.sval) != "" {
+    if n.kind == 65 {
+        return true;
+    }
+    if (n.kind == 2 || n.kind == 43 || n.kind == 10) && (fn_row_needs_csv(n.sval) != "" || fn_row_var(n.sval) != "") {
         return true;
     }
     let mut i: int = 0;
@@ -15330,16 +15760,29 @@ fn nd_call(mut t0: NeedsTable, mut call: Node, st: NeedsState) -> NeedsOut {
     }
     if nd_is_bound(st, call.name) {
         let typ: str = nd_local_type(st, call.name);
-        let kinds_csv: str = fn_row_needs_csv(typ);
+        let mut kinds_csv: str = fn_row_needs_csv(typ);
+        if fn_row_var(typ) != "" {
+            kinds_csv = "row:" + fn_row_var(typ);
+        }
         if kinds_csv != "" {
             let kinds: [str] = split(kinds_csv, ",");
+            let sentinel: str = nd_row_sentinel(kinds_csv);
             if st.capture && !fn_csv_subset(kinds_csv, st.lambda_needs) {
+                if sentinel != "" {
+                    nd_row_escape(sentinel, "capture", call.line, call.col);
+                }
                 nd_escape(kinds[0], "capture", call.line, call.col);
             }
             if st.ctx == "spawn" || st.ctx == "defer" {
+                if sentinel != "" {
+                    nd_row_escape(sentinel, st.ctx, call.line, call.col);
+                }
                 nd_escape(kinds[0], st.ctx, call.line, call.col);
             }
-            t = nd_require_env(t, kinds_csv, st, "call through '" + call.name + "'", call.line, call.col);
+            let concrete: str = nd_concrete_kinds(kinds_csv);
+            if concrete != "" {
+                t = nd_require_env(t, concrete, st, "call through '" + call.name + "'", call.line, call.col);
+            }
         }
     }
     let mut kids: [Node] = [];
@@ -15358,6 +15801,9 @@ fn nd_call(mut t0: NeedsTable, mut call: Node, st: NeedsState) -> NeedsOut {
 fn nd_needs_fn_value(mut t0: NeedsTable, mut expr: Node, st: NeedsState) -> NeedsOut {
     let mut t: NeedsTable = t0;
     let idx: int = nd_index_of(expr.name, t.fn_names);
+    if t.fn_row_params[idx] != "" {
+        fail_at(expr.line, expr.col, "row-polymorphic function '" + expr.name + "' cannot be used as a value in v1; call it (the call binds the row)");
+    }
     if t.fn_tparams[idx] != "" {
         fail_at(expr.line, expr.col, "generic function '" + expr.name + "' cannot be used as a value; call it (the call instantiates it)");
     }
@@ -15497,13 +15943,23 @@ fn nd_expr(mut t0: NeedsTable, mut expr: Node, st: NeedsState) -> NeedsOut {
         let kinds_csv: str = nd_row_needs_csv(t, st, expr.kids[0]);
         if kinds_csv != "" {
             let kinds: [str] = split(kinds_csv, ",");
+            let sentinel: str = nd_row_sentinel(kinds_csv);
             if st.capture && !fn_csv_subset(kinds_csv, st.lambda_needs) {
+                if sentinel != "" {
+                    nd_row_escape(sentinel, "capture", expr.line, expr.col);
+                }
                 nd_escape(kinds[0], "capture", expr.line, expr.col);
             }
             if st.ctx == "spawn" || st.ctx == "defer" {
+                if sentinel != "" {
+                    nd_row_escape(sentinel, st.ctx, expr.line, expr.col);
+                }
                 nd_escape(kinds[0], st.ctx, expr.line, expr.col);
             }
-            t = nd_require_env(t, kinds_csv, st, "indirect call", expr.line, expr.col);
+            let concrete: str = nd_concrete_kinds(kinds_csv);
+            if concrete != "" {
+                t = nd_require_env(t, concrete, st, "indirect call", expr.line, expr.col);
+            }
         }
         let mut callee: NeedsOut = nd_expr(t, expr.kids[0], nd_with_ctx(st, "call"));
         t = callee.t;
@@ -15690,7 +16146,7 @@ fn resolve_needs_prog(mut prog: Node) -> Node {
     if prog.label == "needs-resolved" {
         return prog;
     }
-    let mut t: NeedsTable = NeedsTable { fn_names: [], fn_needs: [], fn_fails: [], fn_caps: [], fn_pnames: [], fn_ptypes: [], fn_tparams: [], fn_rets: [], fn_prog_idx: [], queue_names: [], queue_assign: [], queued_keys: [], required_names: [], required_lines: [], required_cols: [], box_counter: 0, syn_counter: 0, current_fn: "", current_ret_needs: "", used_default: [] };
+    let mut t: NeedsTable = NeedsTable { fn_names: [], fn_needs: [], fn_fails: [], fn_caps: [], fn_pnames: [], fn_ptypes: [], fn_tparams: [], fn_row_params: [], fn_rets: [], fn_prog_idx: [], queue_names: [], queue_assign: [], queued_keys: [], required_names: [], required_lines: [], required_cols: [], box_counter: 0, syn_counter: 0, current_fn: "", current_ret_needs: "", used_default: [] };
     let mut has_needs: bool = false;
     let mut i: int = 0;
     while i < len(prog.kids) {
@@ -15719,6 +16175,7 @@ fn resolve_needs_prog(mut prog: Node) -> Node {
                 push(t.fn_pnames, pnames);
                 push(t.fn_ptypes, ptypes);
                 push(t.fn_tparams, split_tparams(n.name)[1]);
+                push(t.fn_row_params, fn_node_row_param(n));
                 push(t.fn_rets, n.sval);
                 push(t.fn_prog_idx, i);
             }
@@ -20098,7 +20555,14 @@ fn resolve_nestedfn_prog(mut prog: Node) -> Node {
 // process plus the spawned set. A
 // declared `capabilities <set>` clause / file default
 // (kind-60 kid, `capabilities partial` opt-out) narrower
-// than inferred errors with a witness chain. total implies
+// than inferred errors with a witness chain. Row
+// polymorphism: a `row R` summary carries the abstract
+// sentinel row:R beside its concrete domains; a call
+// site joins the concrete part plus the callback
+// argument's capability row (binding R), so map with a
+// pure callback is capability-free and map with a
+// console callback joins console at the call site,
+// witnessed through the higher-order call. total implies
 // the empty set; never_panics constrains panics, not
 // capabilities; declared unconfined imposes no ceiling.
 // Runs after contract_analyze in check_program so proved
@@ -20202,6 +20666,43 @@ fn effect_cap_union(a: str, b: str) -> str {
         }
         i = i + 1;
     }
+    // Abstract row sentinels ride after the concrete
+    // domains (row polymorphism).
+    let mut src: [str] = [a, b];
+    let mut si: int = 0;
+    while si < 2 {
+        if src[si] != "" {
+            let parts: [str] = split(src[si], ",");
+            let mut pi: int = 0;
+            while pi < len(parts) {
+                if starts_with(parts[pi], "row:") && !effect_cap_has(out, parts[pi]) {
+                    if out != "" {
+                        out = out + ",";
+                    }
+                    out = out + parts[pi];
+                }
+                pi = pi + 1;
+            }
+        }
+        si = si + 1;
+    }
+    return out;
+}
+
+// Set without abstract row sentinels (concrete part only).
+fn effect_cap_concrete(set: str) -> str {
+    let canon: [str] = ["clock", "console", "file", "machine", "net", "process"];
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(canon) {
+        if effect_cap_has(set, canon[i]) {
+            if out != "" {
+                out = out + ",";
+            }
+            out = out + canon[i];
+        }
+        i = i + 1;
+    }
     return out;
 }
 
@@ -20209,7 +20710,18 @@ fn effect_cap_format(set: str) -> str {
     if set == "" {
         return "[]";
     }
-    return "[" + join(split(set, ","), ", ") + "]";
+    let parts: [str] = split(set, ",");
+    let mut shown: [str] = [];
+    let mut i: int = 0;
+    while i < len(parts) {
+        if starts_with(parts[i], "row:") {
+            push(shown, "row " + substr(parts[i], 4, len(parts[i]) - 4));
+        } else {
+            push(shown, parts[i]);
+        }
+        i = i + 1;
+    }
+    return "[" + join(shown, ", ") + "]";
 }
 
 fn effect_cap_summary(state: EffectState, key: str) -> str {
@@ -20241,12 +20753,111 @@ fn effect_cap_call(mut state0: EffectState, key: str) -> EffectState {
     return state;
 }
 
+// Capability set of a callback value type: its declared
+// row, the abstract sentinel for a row variable, or all
+// six when undeclared/unknown (Python _caps_of_type).
+fn effect_caps_of_type(t: str) -> str {
+    if is_fn_type(t) {
+        if fn_row_var(t) != "" {
+            return "row:" + fn_row_var(t);
+        }
+        let caps: str = fn_row_caps_csv(t);
+        if caps != "!" && caps != "*" {
+            return caps;
+        }
+    }
+    return effect_cap_all();
+}
+
+// Join a row-polymorphic call: the callee's concrete
+// summary (abstract sentinel stripped) plus each carrier
+// callback argument's capability row, binding the row
+// variable at this call site. The leaf event witnesses
+// through the higher-order call to the callback (Python
+// _cap_row_call).
+fn effect_cap_row_call(mut state0: EffectState, key: str, mut call: Node, arg_typs: [str]) -> EffectState {
+    let mut state: EffectState = state0;
+    state.caps = effect_cap_union(state.caps, effect_cap_concrete(effect_cap_summary(state, key)));
+    push(state.walk_cap_events, "call~" + key);
+    let row_var: str = func_row_var(state.c, key);
+    let sig: str = func_sig(state.c, key);
+    let mut ai: int = -1;
+    let mut si: int = 0;
+    while si + 1 < len(sig) {
+        if substr(sig, si, 2) == "=>" {
+            ai = si;
+        }
+        si = si + 1;
+    }
+    if ai < 0 || row_var == "" {
+        return state;
+    }
+    let param_part: str = substr(sig, 0, ai);
+    let mut params: [str] = [];
+    if param_part != "" {
+        params = split(param_part, "~");
+    }
+    let pnames: [str] = func_param_names(state.c, key);
+    let mut supplied_names: [str] = [];
+    let mut supplied_idx: [int] = [];
+    let mut pos: int = 0;
+    let mut j: int = 0;
+    while j < len(call.kids) {
+        let mut a: Node = call.kids[j];
+        if a.kind == 54 {
+            push(supplied_names, a.name);
+            push(supplied_idx, j);
+        } else {
+            if pos < len(pnames) {
+                push(supplied_names, pnames[pos]);
+                push(supplied_idx, j);
+            }
+            pos = pos + 1;
+        }
+        j = j + 1;
+    }
+    let mut pi: int = 0;
+    while pi < len(params) && pi < len(pnames) {
+        if fn_row_var(params[pi]) == row_var {
+            let mut arg_idx: int = -1;
+            let mut qi: int = 0;
+            while qi < len(supplied_names) {
+                if supplied_names[qi] == pnames[pi] {
+                    arg_idx = supplied_idx[qi];
+                }
+                qi = qi + 1;
+            }
+            if arg_idx >= 0 {
+                let mut carrier: Node = call.kids[arg_idx];
+                if carrier.kind == 54 {
+                    carrier = carrier.kids[0];
+                }
+                let mut arg_typ: str = "?";
+                if arg_idx < len(arg_typs) {
+                    arg_typ = arg_typs[arg_idx];
+                }
+                let mut cb: str = "indirect call";
+                if carrier.kind == 34 {
+                    cb = carrier.name;
+                }
+                state = effect_cap_leaf(state, effect_caps_of_type(arg_typ), key + " -> " + cb, call);
+            }
+        }
+        pi = pi + 1;
+    }
+    return state;
+}
+
 // Join an indirect call's capabilities: exactly the fn
 // type's capability row when it declares one, else all
 // six (plain/TOP row: unknown callee). Returns the
 // call's return type. Mirrors effects._indirect_caps.
 fn effect_indirect_caps(mut state0: EffectState, ft: str, node: Node) -> EffectOut {
     let mut state: EffectState = state0;
+    if is_fn_type(ft) && fn_row_var(ft) != "" {
+        state = effect_cap_leaf(state, "row:" + fn_row_var(ft), "indirect call", node);
+        return EffectOut { state: state, typ: fn_type_ret(ft) };
+    }
     let mut caps: str = "!";
     if is_fn_type(ft) {
         caps = fn_row_caps_csv(ft);
@@ -20886,13 +21497,24 @@ fn effect_call(mut state0: EffectState, mut n: Node, mut facts: [ContractFact]) 
     }
     let sig: str = func_sig(state.c, eff_name);
     if sig != "" {
-        state = effect_walk_args(state, n, 0, facts);
+        let mut arg_typs: [str] = [];
+        let mut ai2: int = 0;
+        while ai2 < len(n.kids) {
+            let ao: EffectOut = effect_expr(state, n.kids[ai2], facts);
+            state = ao.state;
+            push(arg_typs, ao.typ);
+            ai2 = ai2 + 1;
+        }
         if func_is_extern(state.c, eff_name) {
             state = effect_join(state, 2, "call to '" + name + "'", n);
             state = effect_cap_leaf(state, effect_cap_all(), name, n);
         } else {
             state = effect_add_callee(state, eff_name);
-            state = effect_cap_call(state, eff_name);
+            if func_row_var(state.c, eff_name) != "" {
+                state = effect_cap_row_call(state, eff_name, n, arg_typs);
+            } else {
+                state = effect_cap_call(state, eff_name);
+            }
             state = effect_join(state, effect_summary(state, eff_name), "call to '" + name + "'", n);
             let callee: Node = contract_find_fn(state.prog, eff_name);
             if callee.kind == 2 && contract_clause(callee, 55).kind == 55 && !n.has_nul {
@@ -21448,7 +22070,14 @@ fn effect_stmt(mut state0: EffectState, mut n: Node, mut facts: [ContractFact]) 
         state = effect_join(state, 2, "spawn operation", n);
         state = effect_cap_leaf(state, "process", "spawn operation", n);
         let call: Node = n.kids[0];
-        state = effect_walk_args(state, call, 0, facts);
+        let mut spawn_arg_typs: [str] = [];
+        let mut sai: int = 0;
+        while sai < len(call.kids) {
+            let sao: EffectOut = effect_expr(state, call.kids[sai], facts);
+            state = sao.state;
+            push(spawn_arg_typs, sao.typ);
+            sai = sai + 1;
+        }
         // The spawned function's IO happens because the
         // spawner asked for it: join its set. An extern or
         // unknown spawn target widens to all.
@@ -21458,7 +22087,11 @@ fn effect_stmt(mut state0: EffectState, mut n: Node, mut facts: [ContractFact]) 
         }
         if spawn_target != "" && func_sig(state.c, spawn_target) != "" && !func_is_extern(state.c, spawn_target) {
             state = effect_add_callee(state, spawn_target);
-            state = effect_cap_call(state, spawn_target);
+            if func_row_var(state.c, spawn_target) != "" {
+                state = effect_cap_row_call(state, spawn_target, call, spawn_arg_typs);
+            } else {
+                state = effect_cap_call(state, spawn_target);
+            }
         } else {
             state = effect_cap_leaf(state, effect_cap_all(), "spawn operation", n);
         }
@@ -21710,8 +22343,16 @@ fn effect_analyze(mut c: HChecker, mut prog: Node, dump: bool, dump_caps: bool) 
                             push(state.cap_declared, own);
                             push(state.cap_sources, "declared");
                         } else {
-                            push(state.cap_declared, "");
-                            push(state.cap_sources, "inferred");
+                            if fn_node_row_var(n) != "" {
+                                // Row clause alone: concrete
+                                // ceiling empty, the abstract
+                                // row covers the sentinel.
+                                push(state.cap_declared, "");
+                                push(state.cap_sources, "declared");
+                            } else {
+                                push(state.cap_declared, "");
+                                push(state.cap_sources, "inferred");
+                            }
                         }
                     }
                 }
@@ -21920,10 +22561,14 @@ fn effect_analyze(mut c: HChecker, mut prog: Node, dump: bool, dump_caps: bool) 
                     witness = "inference bound reached";
                 }
                 let fn_node: Node = state.nodes[ci];
-                if state.cap_sources[ci] == "file-default" {
-                    fail_at(fn_node.line, fn_node.col, "function '" + state.names[ci] + "' falls under the file capabilities default " + effect_cap_format(state.cap_declared[ci]) + " but its inferred capabilities include " + missing + " (witness: " + witness + ")");
+                let mut shown_ceiling: str = state.cap_declared[ci];
+                if fn_node_row_var(fn_node) != "" {
+                    shown_ceiling = effect_cap_union(shown_ceiling, "row:" + fn_node_row_var(fn_node));
                 }
-                fail_at(fn_node.line, fn_node.col, "function '" + state.names[ci] + "' declares capabilities " + effect_cap_format(state.cap_declared[ci]) + " but its inferred capabilities include " + missing + " (witness: " + witness + ")");
+                if state.cap_sources[ci] == "file-default" {
+                    fail_at(fn_node.line, fn_node.col, "function '" + state.names[ci] + "' falls under the file capabilities default " + effect_cap_format(shown_ceiling) + " but its inferred capabilities include " + missing + " (witness: " + witness + ")");
+                }
+                fail_at(fn_node.line, fn_node.col, "function '" + state.names[ci] + "' declares capabilities " + effect_cap_format(shown_ceiling) + " but its inferred capabilities include " + missing + " (witness: " + witness + ")");
             }
         }
         ci = ci + 1;
@@ -21974,7 +22619,11 @@ fn effect_analyze(mut c: HChecker, mut prog: Node, dump: bool, dump_caps: bool) 
         let mut oi: int = 0;
         while oi < len(state.names) {
             if state.cap_sources[oi] == "declared" || state.cap_sources[oi] == "file-default" {
-                eprintln("fn " + state.names[oi] + ": " + effect_cap_format(state.cap_sets[oi]) + " (" + state.cap_sources[oi] + " " + effect_cap_format(state.cap_declared[oi]) + ")");
+                let mut shown_ceiling2: str = state.cap_declared[oi];
+                if fn_node_row_var(state.nodes[oi]) != "" {
+                    shown_ceiling2 = effect_cap_union(shown_ceiling2, "row:" + fn_node_row_var(state.nodes[oi]));
+                }
+                eprintln("fn " + state.names[oi] + ": " + effect_cap_format(state.cap_sets[oi]) + " (" + state.cap_sources[oi] + " " + effect_cap_format(shown_ceiling2) + ")");
             } else {
                 eprintln("fn " + state.names[oi] + ": " + effect_cap_format(state.cap_sets[oi]) + " (" + state.cap_sources[oi] + ")");
             }

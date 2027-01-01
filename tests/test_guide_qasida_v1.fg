@@ -47,7 +47,7 @@ fn test_guide_qasida_v1() -> bool {
     ],
         [],
         [],
-        "0b82e8b39e0c447e8a949e08267b57ad0e201d9a6d5da1189c6248b5a12f5787");
+        "efcd5f29b7aff0b8e10f350387047a3a1bf93d1fb847e4619fbfe247c80a4ccf");
 }
 
 fn main() -> int {

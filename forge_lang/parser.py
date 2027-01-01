@@ -48,11 +48,11 @@ _CONTRACT_KWS = frozenset((
 def _check_contract_context(context, kw):
     """Validate placement/context for contract, effect, capability, fails, and assurance clauses."""
     if context == "placement":
-        noun = kw.value if kw.value in ("effect", "capabilities", "fails", "needs", "assurance") else "requires/ensures"
+        noun = kw.value if kw.value in ("effect", "capabilities", "fails", "needs", "assurance", "row") else "requires/ensures"
         raise ForgeError(
             f"{noun} clauses belong between a function's return type and its body",
             kw.line, kw.col)
-    if kw.value in ("effect", "capabilities", "fails", "needs", "assurance"):
+    if kw.value in ("effect", "capabilities", "fails", "needs", "assurance", "row"):
         if context == "lambdas" and kw.value in (
                 "needs", "fails", "capabilities"):
             return
@@ -663,6 +663,14 @@ class Parser:
                 and self.peek(1).kind == "OP"
                 and self.peek(1).value == "{")
 
+    def _at_row_clause(self):
+        # Row polymorphism: `row R` is contextual only in
+        # clause position (between the return type and the
+        # body, or after a fn type's return type), so
+        # `let mut row = 0;` keeps working everywhere else.
+        return (self._at_ident("row")
+                and self.peek(1).kind == "IDENT")
+
     def parse_needs_set(self):
         """Parse `{ fs, clock }` after `needs`. Returns
         canonical kind names in written order."""
@@ -831,6 +839,7 @@ class Parser:
             "assurance": "duplicate assurance clause in v1",
             "fails": "duplicate fails clause in v1",
             "needs": "duplicate needs clause in v1",
+            "row": "duplicate row clause in v1",
         }
         if kw.value in dup and seen.get(kw.value) is not None:
             raise ForgeError(dup[kw.value], kw.line, kw.col)
@@ -838,7 +847,10 @@ class Parser:
         # the original precedence order.
         order = [
             (("requires", "ensures", "effect", "capabilities",
-              "needs", "fails"), "assurance"),
+              "needs", "fails", "row"), "assurance"),
+            (("requires", "ensures", "effect", "capabilities",
+              "needs", "fails"),
+             "row"),
             (("requires", "ensures", "effect", "capabilities",
               "needs"),
              "fails"),
@@ -862,6 +874,9 @@ class Parser:
         `effect <level>` / `capabilities <set>` /
         `fails { Variant, ... }` /
         `needs { fs, clock, stdio, env }` /
+        `row <Var>` (row polymorphism: the concrete
+        clauses above unioned with the callback row
+        variable) /
         `assurance <level>` clauses
         between the return type and the body, in that pinned
         order, each at most once. Returns (requires, ensures,
@@ -883,11 +898,13 @@ class Parser:
         assurance = None
         fails = None
         needs = None
+        row_var = None
         while (self.at_kw("requires") or self.at_kw("ensures")
                or self.at_kw("invariant") or self.at_kw("effect")
                or self.at_kw("capabilities")
                or self._at_fails_clause()
                or self._at_needs_clause()
+               or self._at_row_clause()
                or self.at_kw("assurance")):
             kw = self.peek()
             if kw.value == "invariant":
@@ -902,7 +919,7 @@ class Parser:
                 "requires": requires, "ensures": ensures,
                 "effect": effect, "capabilities": capabilities,
                 "assurance": assurance, "fails": fails,
-                "needs": needs})
+                "needs": needs, "row": row_var})
             if kw.value == "effect":
                 tok = self.peek()
                 if tok.kind != "IDENT":
@@ -939,6 +956,9 @@ class Parser:
             if kw.value == "needs":
                 needs = self.parse_needs_set()
                 continue
+            if kw.value == "row":
+                row_var = self.expect_ident().value
+                continue
             if kw.value == "assurance":
                 tok = self.peek()
                 if tok.kind != "IDENT":
@@ -969,7 +989,7 @@ class Parser:
                 ensures = expr
                 ensures_tok = kw
         return (requires, ensures, ensures_tok, effect,
-                capabilities, assurance, fails, needs)
+                capabilities, assurance, fails, needs, row_var)
 
     def parse_program(self):
         imports = []
@@ -1141,6 +1161,7 @@ class Parser:
                     or self.at_kw("capabilities")
                     or self._at_fails_clause()
                     or self._at_needs_clause()
+                    or self._at_row_clause()
                     or self.at_kw("assurance")):
                 # Contracts v1: clause keywords only belong
                 # between a function's return type and its body.
@@ -1275,14 +1296,40 @@ class Parser:
         return A.FuncDef(name.value, params, ret, A.Block([]),
                          kw.line, kw.col, is_extern=True)
 
-    def parse_type_params(self):
-        """Parse <T, U> after a fn/struct name; return [] if absent."""
+    def parse_type_params(self, allow_row=False):
+        """Parse <T, U> after a fn/struct name; return [] if absent.
+
+        With allow_row (top-level functions only), entries
+        may also be `row R` row variables; the return is
+        then (type_params, row_params). A `row R` entry
+        anywhere else is a named error, while a type
+        parameter literally named `row` (`<row>`) still
+        parses as a type parameter.
+        """
         if not self.at_op("<"):
-            return []
+            return ([], []) if allow_row else []
         self.next()
         params = []
+        row_params = []
         while True:
-            params.append(self.expect_ident().value)
+            if self._at_row_clause():
+                kw = self.next()
+                if not allow_row:
+                    raise ForgeError(
+                        "row parameters are only supported "
+                        "on top-level functions in v1 "
+                        "(fn map<T, row R>(...))",
+                        kw.line, kw.col)
+                var = self.expect_ident()
+                if row_params:
+                    raise ForgeError(
+                        "only one row parameter is supported "
+                        "in v1 (join callbacks under one row "
+                        "variable)",
+                        kw.line, kw.col)
+                row_params.append(var.value)
+            else:
+                params.append(self.expect_ident().value)
             if self.at_op(","):
                 self.next()
                 if self.at_op(">"):
@@ -1290,7 +1337,7 @@ class Parser:
                 continue
             break
         self.expect_op(">")
-        return params
+        return (params, row_params) if allow_row else params
 
     def _at_embed_decl(self):
         # Top-500 #111: `embed` is a contextual keyword (a
@@ -1410,9 +1457,24 @@ class Parser:
             ret = self.parse_type()
         # Fn-type row: `fn(int) -> int capabilities {}
         # needs { fs } fails { Io }` (clause order as on
-        # fn declarations). The row binds to the innermost
-        # fn type it follows, so a fn-typed return type
-        # consumes its own row first.
+        # fn declarations), or the whole row as a variable,
+        # `fn(T) -> T row R` (row polymorphism; concrete
+        # clauses never combine with it in one fn type).
+        # The row binds to the innermost fn type it
+        # follows, so a fn-typed return type consumes its
+        # own row first.
+        if self._at_row_clause():
+            kw = self.next()
+            var = self.expect_ident()
+            if (self._at_capabilities_row()
+                    or self._at_needs_clause()
+                    or self._at_fails_clause()):
+                raise ForgeError(
+                    f"row {var.value} is the whole row of a "
+                    "fn type; drop the concrete "
+                    "capabilities/needs/fails clauses",
+                    kw.line, kw.col)
+            return f"fn({', '.join(params)}) -> {ret} row {var.value}"
         row = ""
         if self._at_capabilities_row():
             self.next()
@@ -1430,6 +1492,13 @@ class Parser:
             variants = self.parse_fails_set()
             row += (" fails { " + ", ".join(variants) + " }"
                     if variants else " fails {}")
+        if self._at_row_clause():
+            kw = self.peek()
+            raise ForgeError(
+                "a row variable is the whole row of a fn "
+                "type; drop the concrete "
+                "capabilities/needs/fails clauses",
+                kw.line, kw.col)
         return f"fn({', '.join(params)}) -> {ret}{row}"
 
     def parse_type(self, allow_union=True):
@@ -1925,7 +1994,17 @@ class Parser:
                    is_async=False):
         kw = self.expect_kw("fn")
         name = self.expect_ident()
-        type_params = self.parse_type_params()
+        # Row parameters only on top-level functions
+        # (allow_defaults): methods get the named error.
+        if allow_defaults:
+            type_params, row_params = self.parse_type_params(
+                allow_row=True)
+        else:
+            # Methods: allow_row=False returns the plain
+            # type-parameter list (a `row R` entry there is
+            # the named row-parameters error).
+            type_params = self.parse_type_params()
+            row_params = []
         params, defaults, variadic = self.parse_param_list(
             allow_defaults=allow_defaults,
             allow_variadic=allow_defaults,
@@ -1936,7 +2015,7 @@ class Parser:
             self.next()
             ret = self.parse_type()
         (requires, ensures, ensures_tok, effect,
-         capabilities, assurance, fails, needs) = \
+         capabilities, assurance, fails, needs, row_var) = \
             self.parse_contract_clauses(
             context=None if allow_defaults else "methods")
         if ensures is not None and ret == "void":
@@ -1953,7 +2032,7 @@ class Parser:
                     f"async function '{name.value}' must declare "
                     f"a return type of int, str, or bool in v1 "
                     f"(got '{ret}')", name.line, name.col)
-            if type_params:
+            if type_params or row_params:
                 raise ForgeError(
                     f"async function '{name.value}' cannot be "
                     f"generic in v1", name.line, name.col)
@@ -1981,7 +2060,9 @@ class Parser:
                          variadic=variadic,
                          requires=requires, ensures=ensures, effect=effect,
                          capabilities=capabilities,
-                         assurance=assurance, fails=fails, needs=needs)
+                         assurance=assurance, fails=fails, needs=needs,
+                         row_params=row_params or None,
+                         row_var=row_var)
 
     def parse_block(self):
         self.expect_op("{")
@@ -2099,7 +2180,8 @@ class Parser:
         label, cur = self._parse_stmt_label(cur)
         if ((cur.kind == "KEYWORD" and cur.value in _CONTRACT_KWS)
                 or self._at_fails_clause()
-                or self._at_needs_clause()):
+                or self._at_needs_clause()
+                or self._at_row_clause()):
             # Contracts v1: clauses are not statements.
             self.parse_contract_clauses(context="placement")
         # Top-500 #70: `comptime if <pred> { } else { }`. `comptime`

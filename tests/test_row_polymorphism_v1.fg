@@ -1,0 +1,262 @@
+// Row polymorphism v1: higher-order functions generic
+// over the callback row.
+//
+//     fn map<T, row R>(xs: [T], f: fn(T) -> T row R)
+//         -> [T] row R
+//
+// One row variable binds the callback's whole row --
+// capabilities, needs, and fails -- at the call site.
+// The trailing `row R` clause (order: requires, ensures,
+// effect, capabilities, needs, fails, row, assurance)
+// makes the function's row its concrete clauses unioned
+// with R.  A pure callback through map keeps a
+// `capabilities none` caller capability-free; a console
+// or undeclared callback joins console / all six at the
+// call site with a witness through map; a `needs { fs }`
+// callback captures the provider in scope where the
+// value is created, so a fake under `provide` swaps
+// through plain map/filter/reduce and the real default
+// is captured in main; an unprovided needs callback
+// rejects naming the service; a `fails { Io }` callback
+// through an apply-shaped row function makes the
+// caller's inferred error set exactly { Io }.
+//
+// stdlib hof.fg map/filter/reduce and comp.fg
+// comp_range_map/comp_filter_map/comp_range_filter are
+// row-polymorphic; provide.fg map_fs/filter_fs/
+// reduce_fs (+clock/stdio/env) remain the explicit
+// concrete spellings.  Multiple carriers may share one
+// row variable (comp_filter_map); their rows union.
+//
+// The abstract callback inside the binder may be
+// passed to a row-polymorphic function, let-bound, and
+// called; it may not be stored, returned, spawned,
+// deferred, or captured by a lambda/nested function --
+// its needs bind only at the row-polymorphic call site.
+// Passing it where a concrete pure row is expected
+// rejects (an abstract row fits only a needs-all-four,
+// capabilities/fails-TOP expected row).
+//
+// Limits v1: one row variable per function; the row
+// variable only as the trailing row of a direct
+// parameter fn type (not in containers, return types,
+// let annotations, lambda signatures, nested fn types,
+// struct fields, aliases, or casts; concrete clauses
+// never combine with `row R` inside one fn type); a
+// row-polymorphic function cannot be used as a value
+// (call it -- the call binds the row) and cannot be
+// overloaded; the carrier parameter cannot have a
+// default; effect level (total/never_panics) is not
+// row-polymorphic, so an indirect call is still
+// unconfined; fails exactness is TOP through container
+// elements and reduce init flow (sound, imprecise);
+// a lambda cannot declare a row clause.
+//
+// Both compilers; hosted assertions run against
+// bin/qasida-hosted, reported as SKIP if that binary
+// predates row polymorphism.  Run with
+// `qasida test --timeout 3600
+// tests/test_row_polymorphism_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_row_polymorphism_v1() -> bool {
+    return mt_run_bespoke24(
+        "row_polymorphism_v1", 9, "",
+        "import \"hof.fg\";\n"
+        + "import \"comp.fg\";\n"
+        + "import \"provide.fg\";\n"
+        + "import \"result.fg\";\n"
+        + "enum Err { Io, Parse }\n"
+        + "fn inc(x: int) -> int capabilities none { return x + 1; }\n"
+        + "fn is_even(x: int) -> bool capabilities none { return x % 2 == 0; }\n"
+        + "fn add(a: int, b: int) -> int capabilities none { return a + b; }\n"
+        + "fn run_pure(xs: [int]) -> [int] capabilities none { return map(xs, inc); }\n"
+        + "fn run_filter(xs: [int]) -> [int] capabilities none { return filter(xs, is_even); }\n"
+        + "fn run_reduce(xs: [int]) -> int capabilities none { return reduce(xs, add, 0); }\n"
+        + "fn run_comp(n: int) -> [int] capabilities none { return comp_range_map(n, inc); }\n"
+        + "fn shout(x: int) -> int capabilities console { println(x); return x; }\n"
+        + "fn run_console(xs: [int]) -> [int] capabilities console { return map(xs, shout); }\n"
+        + "fn load(p: str) -> str needs { fs } { return fs_read(p); }\n"
+        + "fn exists(p: str) -> bool needs { fs } { return fs_exists(p); }\n"
+        + "fn join_fs(a: str, b: str) -> str needs { fs } { return a + fs_read(b); }\n"
+        + "fn may(x: int) -> Result<int, Err> fails { Io } {\n"
+        + "    if x < 0 { return Result { ok: false, value: 0, error: Io }; }\n"
+        + "    return Result { ok: true, value: x, error: Parse };\n"
+        + "}\n"
+        + "fn combine(a: Result<int, Err>, b: Result<int, Err>) -> Result<int, Err> fails { Io } {\n"
+        + "    if !a.ok || !b.ok { return Result { ok: false, value: 0, error: Io }; }\n"
+        + "    return Result { ok: true, value: a.value + b.value, error: Parse };\n"
+        + "}\n"
+        + "fn apply<row R>(f: fn(int) -> Result<int, Err> row R, x: int) -> Result<int, Err> row R { return f(x); }\n"
+        + "fn run_may(x: int) -> Result<int, Err> fails { Io } { return apply(may, x); }\n"
+        + "fn run_reduce_may() -> Result<int, Err> fails { Io, Parse } {\n"
+        + "    return reduce([may(1), may(2)], combine, Result { ok: true, value: 0, error: Parse });\n"
+        + "}\n"
+        + "fn main() -> int {\n"
+        + "    println(run_pure([1, 2])[1]);\n"
+        + "    println(len(run_filter([1, 2, 3, 4])));\n"
+        + "    println(run_reduce([1, 2, 3]));\n"
+        + "    println(run_comp(3)[2]);\n"
+        + "    println(run_console([7])[0]);\n"
+        + "    println(map([1], fn(x: int) -> int capabilities none { return x + 10; })[0]);\n"
+        + "    let mut m: MemFs = memfs_write(memfs_new(), \"a.txt\", \"fake\");\n"
+        + "    provide { fs: m } {\n"
+        + "        println(map([\"a.txt\"], load)[0]);\n"
+        + "        println(len(filter([\"a.txt\", \"b.txt\"], exists)));\n"
+        + "        println(reduce([\"a.txt\"], join_fs, \"\"));\n"
+        + "        println(map([\"a.txt\"], fn(p: str) -> str needs { fs } { return fs_read(p); })[0]);\n"
+        + "    }\n"
+        + "    println(map([\"a.txt\"], load)[0]);\n"
+        + "    println(run_may(5).value);\n"
+        + "    println(run_may(-1).ok);\n"
+        + "    println(run_reduce_may().value);\n"
+        + "    println(map([may(3)], fn(r: Result<int, Err>) -> Result<int, Err> fails { Io } { if r.ok { return Result { ok: true, value: r.value + 1, error: Parse }; } return Result { ok: false, value: 0, error: Io }; })[0].value);\n"
+        + "    return 0;\n"
+        + "}\n",
+        "3\n"
+        + "2\n"
+        + "6\n"
+        + "3\n"
+        + "7\n"
+        + "7\n"
+        + "11\n"
+        + "fake\n"
+        + "1\n"
+        + "fake\n"
+        + "fake\n"
+        + "real-content\n"
+        + "5\n"
+        + "false\n"
+        + "3\n"
+        + "4\n",
+        [
+            "console_under_none",
+            "undeclared_under_none",
+            "needs_unprovided",
+            "fails_under_empty",
+            "abstract_into_pure",
+            "store_abstract",
+            "return_abstract",
+            "spawn_abstract",
+            "capture_abstract",
+            "row_no_clause",
+            "clause_no_param",
+            "row_no_carrier",
+            "two_rows",
+            "row_value",
+            "lambda_row_clause",
+            "concrete_plus_row_type",
+            "body_concrete_beyond",
+            "named_arg_console_none",
+            "chain_console_none"
+        ],
+        [
+            "import \"hof.fg\";\n"
+            + "fn shout(x: int) -> int capabilities console { println(x); return x; }\n"
+            + "fn run(xs: [int]) -> [int] capabilities none { return map(xs, shout); }\n"
+            + "fn main() -> int { println(run([1])[0]); return 0; }\n",
+            "import \"hof.fg\";\n"
+            + "fn inc(x: int) -> int { return x + 1; }\n"
+            + "fn run(xs: [int]) -> [int] capabilities none { return map(xs, inc); }\n"
+            + "fn main() -> int { println(run([1])[0]); return 0; }\n",
+            "import \"hof.fg\";\n"
+            + "import \"provide.fg\";\n"
+            + "fn load(p: str) -> str needs { fs } { return fs_read(p); }\n"
+            + "fn sneaky() -> [str] { return map([\"a.txt\"], load); }\n"
+            + "fn main() -> int { println(sneaky()[0]); return 0; }\n",
+            "import \"result.fg\";\n"
+            + "enum Err { Io, Parse }\n"
+            + "fn may(x: int) -> Result<int, Err> fails { Io } { return Result { ok: false, value: 0, error: Io }; }\n"
+            + "fn apply<row R>(f: fn(int) -> Result<int, Err> row R, x: int) -> Result<int, Err> row R { return f(x); }\n"
+            + "fn run(x: int) -> Result<int, Err> fails {} { return apply(may, x); }\n"
+            + "fn main() -> int { println(run(1).ok); return 0; }\n",
+            "import \"hof.fg\";\n"
+            + "fn apply_pure(f: fn(int) -> int capabilities {}, x: int) -> int capabilities none { return f(x); }\n"
+            + "fn run<row R>(f: fn(int) -> int row R, x: int) -> int row R { return apply_pure(f, x); }\n"
+            + "fn main() -> int { return 0; }\n",
+            "struct Box { f: fn(int) -> int; }\n"
+            + "fn run<row R>(f: fn(int) -> int row R) -> int row R {\n"
+            + "    let b: Box = Box { f: f };\n"
+            + "    return b.f(1);\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn run<row R>(f: fn(int) -> int row R) -> fn(int) -> int row R { return f; }\n"
+            + "fn main() -> int { return 0; }\n",
+            "import \"hof.fg\";\n"
+            + "fn worker<row R>(f: fn(int) -> int row R) -> void row R { spawn map([1], f); }\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn run<row R>(f: fn(int) -> int row R) -> int row R {\n"
+            + "    let g = fn(x: int) -> int { return f(x); };\n"
+            + "    return g(1);\n"
+            + "}\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn run<row R>(f: fn(int) -> int row R) -> int { return f(1); }\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn run(f: fn(int) -> int) -> int row R { return f(1); }\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn run<row R>(x: int) -> int row R { return x; }\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn run<row R, row S>(f: fn(int) -> int row R) -> int row R { return f(1); }\n"
+            + "fn main() -> int { return 0; }\n",
+            "import \"hof.fg\";\n"
+            + "fn main() -> int { let g = map; return 0; }\n",
+            "fn main() -> int {\n"
+            + "    let g = fn(x: int) -> int row R { return x; };\n"
+            + "    return g(1);\n"
+            + "}\n",
+            "fn run<row R>(f: fn(int) -> int capabilities {} row R) -> int row R { return f(1); }\n"
+            + "fn main() -> int { return 0; }\n",
+            "fn run<row R>(f: fn(int) -> int row R) -> int row R { println(1); return f(1); }\n"
+            + "fn main() -> int { return 0; }\n",
+            "import \"hof.fg\";\n"
+            + "fn shout(x: int) -> int capabilities console { println(x); return x; }\n"
+            + "fn run(xs: [int]) -> [int] capabilities none { return map(f: shout, xs: xs); }\n"
+            + "fn main() -> int { println(run([1])[0]); return 0; }\n",
+            "import \"hof.fg\";\n"
+            + "import \"comp.fg\";\n"
+            + "fn shout(x: int) -> int capabilities console { println(x); return x; }\n"
+            + "fn run(n: int) -> [int] capabilities none { return comp_range_map(n, shout); }\n"
+            + "fn main() -> int { println(run(1)[0]); return 0; }\n"
+        ],
+        [
+            "inferred capabilities include console",
+            "inferred capabilities include clock",
+            "needs service 'fs'",
+            "does not declare 'Io'",
+            "must be fn(int) -> int capabilities {}",
+            "cannot escape",
+            "cannot escape",
+            "cannot escape",
+            "cannot escape",
+            "needs a trailing",
+            "declares no row parameter",
+            "must appear as",
+            "only one row parameter",
+            "cannot be used as a value",
+            "row clauses are not supported in lambdas",
+            "whole row",
+            "inferred capabilities include console",
+            "inferred capabilities include console",
+            "inferred capabilities include console"
+        ],
+        "import \"hof.fg\";\n"
+        + "import \"comp.fg\";\n"
+        + "import \"provide.fg\";\n"
+        + "fn inc(x: int) -> int capabilities none { return x + 1; }\n"
+        + "fn load(p: str) -> str needs { fs } { return fs_read(p); }\n"
+        + "fn main() -> int {\n"
+        + "    let mut m: MemFs = memfs_write(memfs_new(), \"a.txt\", \"fake\");\n"
+        + "    provide { fs: m } {\n"
+        + "        println(map([\"a.txt\"], load)[0]);\n"
+        + "    }\n"
+        + "    println(comp_filter_map([0, 1, 2, 3], fn(x: int) -> bool capabilities none { return x % 2 == 0; }, inc)[1]);\n"
+        + "    return 0;\n"
+        + "}\n");
+}
+
+fn main() -> int {
+    if test_row_polymorphism_v1() { return 0; }
+    return 1;
+}

@@ -114,7 +114,14 @@ def substitute_type(t, bindings):
     """Replace type parameters in t using bindings {param: concrete}."""
     if t in bindings:
         return bindings[t]
-    from .fntypes import fn_cap_row, fn_parts, fn_row, is_fn_type, row_suffix
+    from .fntypes import (
+        fn_cap_row,
+        fn_parts,
+        fn_row,
+        fn_row_var,
+        is_fn_type,
+        row_suffix,
+    )
     if is_fn_type(t):
         # A fn type may mention type params (generic map needs
         # fn(T) -> T); substitute inside each param and the
@@ -123,7 +130,8 @@ def substitute_type(t, bindings):
         needs, fails = fn_row(t)
         return ("fn(" + ", ".join(substitute_type(p, bindings) for p in params)
                 + ") -> " + substitute_type(ret, bindings)
-                + row_suffix(needs, fails, fn_cap_row(t)))
+                + row_suffix(needs, fails, fn_cap_row(t),
+                             fn_row_var(t)))
     g = parse_generic(t)
     if g is not None:
         base, args = g

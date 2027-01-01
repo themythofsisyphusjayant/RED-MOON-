@@ -156,6 +156,7 @@ struct NeedsTable {
     fn_pnames: [str];
     fn_ptypes: [str];
     fn_tparams: [str];
+    fn_row_params: [str];
     fn_rets: [str];
     fn_prog_idx: [int];
     queue_names: [str];

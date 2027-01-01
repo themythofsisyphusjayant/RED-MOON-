@@ -28,14 +28,15 @@ STDLIB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 
 def _fn_sig(fn):
     from .pretty import fmt_params
-    tp = ""
-    if fn.type_params:
-        tp = "<" + ", ".join(fn.type_params) + ">"
+    tp_items = list(fn.type_params or []) + [
+        f"row {r}" for r in (getattr(fn, "row_params", None) or [])]
+    tp = "<" + ", ".join(tp_items) + ">" if tp_items else ""
     ret = f" -> {fn.ret}" if fn.ret and fn.ret != "void" else ""
     params = fmt_params(fn.params, getattr(fn, "defaults", None),
                         getattr(fn, "variadic", -1))
     extern = "extern " if getattr(fn, "is_extern", False) else ""
-    return f"{extern}fn {fn.name}{tp}({params}){ret}"
+    row = f" row {fn.row_var}" if getattr(fn, "row_var", None) else ""
+    return f"{extern}fn {fn.name}{tp}({params}){ret}{row}"
 
 
 def module_signatures(path, display_name=None):

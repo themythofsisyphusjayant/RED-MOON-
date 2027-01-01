@@ -78,6 +78,13 @@
 // name = service kind, kids = [provider expr]) per
 // binding, then the body Block last. `provide` is
 // contextual (statement position, `provide { IDENT :`).
+// 65 Row (row polymorphism): sval = row variable name,
+// kids = []; label "param" for a `row R` entry in a
+// top-level function's type-parameter list, label
+// "clause" for the trailing `row R` clause. Both sit
+// between the Param nodes and the body Block. `row` is
+// contextual (`row IDENT` in clause / type-parameter
+// position only), so it stays a usable variable name.
 import "selfhost_lex.fg";
 import "copy.fg";
 
@@ -210,6 +217,7 @@ fn node_kind_name(k: int) -> str {
     if k == 62 { return "Fails"; }
     if k == 63 { return "Needs"; }
     if k == 64 { return "Provide"; }
+    if k == 65 { return "Row"; }
     return "?";
 }
 
@@ -605,7 +613,15 @@ fn check_block_expr_stmts(mut stmts: [Node], loop_depth: int) -> int {
     return 0;
 }
 
-fn parse_type_params(mut p0: HParser) -> TOut {
+// Type parameters after a fn/struct/enum/trait name. With
+// allow_row (top-level functions only), one entry may be
+// `row R` (row polymorphism); the returned text then ends
+// with "~row:R" after the comma-joined type names (just
+// "~row:R" when there are no type parameters), which
+// parse_func_recv splits back out. A `row R` entry
+// anywhere else is a named error, while a type parameter
+// literally named `row` (`<row>`) still parses.
+fn parse_type_params(mut p0: HParser, allow_row: bool) -> TOut {
     if !at_op(p0, "<") {
         return TOut { p: p0, text: "", line: 0, col: 0 };
     }
@@ -613,13 +629,30 @@ fn parse_type_params(mut p0: HParser) -> TOut {
     let mut t: TOut = expect_op(p, "<");
     p = t.p;
     let mut names: str = "";
+    let mut row_param: str = "";
     while true {
-        let nm: TOut = expect_ident(p);
-        p = nm.p;
-        if names == "" {
-            names = nm.text;
+        if at_row_clause(p) {
+            let kw_line: int = peek_line(p);
+            let kw_col: int = peek_col(p);
+            let kw: TOut = expect_ident(p);
+            p = kw.p;
+            if !allow_row {
+                fail_at(kw_line, kw_col, "row parameters are only supported on top-level functions in v1 (fn map<T, row R>(...))");
+            }
+            let var: TOut = expect_ident(p);
+            p = var.p;
+            if row_param != "" {
+                fail_at(kw_line, kw_col, "only one row parameter is supported in v1 (join callbacks under one row variable)");
+            }
+            row_param = var.text;
         } else {
-            names = names + "," + nm.text;
+            let nm: TOut = expect_ident(p);
+            p = nm.p;
+            if names == "" {
+                names = nm.text;
+            } else {
+                names = names + "," + nm.text;
+            }
         }
         if at_op(p, ",") {
             let c: TOut = expect_op(p, ",");
@@ -632,6 +665,9 @@ fn parse_type_params(mut p0: HParser) -> TOut {
         break;
     }
     let g: TOut = expect_op(p, ">");
+    if row_param != "" {
+        names = names + "~row:" + row_param;
+    }
     return TOut { p: g.p, text: names, line: 0, col: 0 };
 }
 
@@ -740,9 +776,26 @@ fn parse_type(mut p0: HParser, allow_union: bool) -> TOut {
         }
         // Fn-type row: `fn(int) -> int capabilities {}
         // needs { fs } fails { Io }` (clause order as on
-        // fn declarations; binds to the innermost fn type).
+        // fn declarations; binds to the innermost fn type),
+        // or the whole row as a variable, `fn(T) -> T row R`
+        // (row polymorphism; concrete clauses never combine
+        // with it in one fn type).
         let mut row: str = "";
-        if at_capabilities_row(p) {
+        let mut row_var: str = "";
+        if at_row_clause(p) {
+            let kw_line: int = peek_line(p);
+            let kw_col: int = peek_col(p);
+            let kw: TOut = expect_ident(p);
+            p = kw.p;
+            let var: TOut = expect_ident(p);
+            p = var.p;
+            if at_capabilities_row(p) || at_needs_clause(p) || at_fails_clause(p) {
+                fail_at(kw_line, kw_col, "row " + var.text + " is the whole row of a fn type; drop the concrete capabilities/needs/fails clauses");
+            }
+            row_var = var.text;
+            row = " row " + var.text;
+        }
+        if row_var == "" && at_capabilities_row(p) {
             let kw: TOut = expect_kw(p, "capabilities");
             p = kw.p;
             let cset: POut = parse_capabilities_set(p);
@@ -761,7 +814,7 @@ fn parse_type(mut p0: HParser, allow_union: bool) -> TOut {
                 row = row + " capabilities { " + shown + " }";
             }
         }
-        if at_needs_clause(p) {
+        if row_var == "" && at_needs_clause(p) {
             let kw: TOut = expect_ident(p);
             p = kw.p;
             let nset: POut = parse_needs_set(p);
@@ -783,7 +836,7 @@ fn parse_type(mut p0: HParser, allow_union: bool) -> TOut {
             }
             row = row + " needs { " + shown + " }";
         }
-        if at_fails_clause(p) {
+        if row_var == "" && at_fails_clause(p) {
             let kw: TOut = expect_ident(p);
             p = kw.p;
             let fset: POut = parse_fails_set(p);
@@ -801,6 +854,9 @@ fn parse_type(mut p0: HParser, allow_union: bool) -> TOut {
                 }
                 row = row + " fails { " + shown + " }";
             }
+        }
+        if row != "" && substr(row, 0, 5) != " row " && at_row_clause(p) {
+            fail_at(peek_line(p), peek_col(p), "a row variable is the whole row of a fn type; drop the concrete capabilities/needs/fails clauses");
         }
         base = "fn(" + params + ") -> " + ret + row;
     } else if at_kw(p, "readonly") {
@@ -2332,6 +2388,15 @@ fn parse_capabilities_set(mut p0: HParser) -> POut {
     return POut { p: p, n: dummy };
 }
 
+// Row polymorphism: `row R` is contextual only in clause
+// position (between the return type and the body, after a
+// fn type's return type, or in a type-parameter list), so
+// `let mut row = 0;` keeps working everywhere else.
+// Mirrors parser.py _at_row_clause.
+fn at_row_clause(p: HParser) -> bool {
+    return peek_kind(p) == 3 && peek(p) == "row" && peek_kind_at(p, 1) == 3;
+}
+
 // Typed fails: `fails` is a contextual keyword only in
 // clause position (`fails { ... }`), mirroring parser.py
 // _at_fails_clause.
@@ -2552,7 +2617,9 @@ fn parse_provide_stmt(mut p0: HParser) -> POut {
 
 // Parse `requires <expr>` / `ensures <expr>` /
 // `effect <level>` / `capabilities <set>` /
-// `fails { Variant, ... }` / `assurance <level>` clauses
+// `fails { Variant, ... }` / `row <Var>` (row
+// polymorphism: the concrete clauses unioned with the
+// callback row variable) / `assurance <level>` clauses
 // between a
 // function's return type and its body, in
 // that pinned order. context is "" for a
@@ -2572,10 +2639,11 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
     let mut have_capabilities: bool = false;
     let mut have_fails: bool = false;
     let mut have_needs: bool = false;
+    let mut have_row: bool = false;
     let mut have_assurance: bool = false;
     let mut ensures_line: int = 0;
     let mut ensures_col: int = 0;
-    while at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_fails_clause(p) || at_needs_clause(p) || at_kw(p, "assurance") {
+    while at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_fails_clause(p) || at_needs_clause(p) || at_row_clause(p) || at_kw(p, "assurance") {
         let kw_text: str = peek(p);
         let kw_line: int = peek_line(p);
         let kw_col: int = peek_col(p);
@@ -2595,6 +2663,9 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
             if kw_text == "needs" {
                 fail_at(kw_line, kw_col, "needs clauses belong between a function's return type and its body");
             }
+            if kw_text == "row" {
+                fail_at(kw_line, kw_col, "row clauses belong between a function's return type and its body");
+            }
             if kw_text == "assurance" {
                 fail_at(kw_line, kw_col, "assurance clauses belong between a function's return type and its body");
             }
@@ -2613,6 +2684,9 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
             if kw_text == "needs" && context != "lambdas" {
                 fail_at(kw_line, kw_col, "needs clauses are not supported in " + context + " in v1");
             }
+            if kw_text == "row" {
+                fail_at(kw_line, kw_col, "row clauses are not supported in " + context + " in v1");
+            }
             if kw_text == "assurance" {
                 fail_at(kw_line, kw_col, "assurance clauses are not supported in " + context + " in v1");
             }
@@ -2621,7 +2695,7 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
             }
         }
         let mut kw: TOut = TOut { p: p, text: kw_text, line: kw_line, col: kw_col };
-        if kw_text == "fails" || kw_text == "needs" {
+        if kw_text == "fails" || kw_text == "needs" || kw_text == "row" {
             kw = expect_ident(p);
         } else {
             kw = expect_kw(p, kw_text);
@@ -2648,8 +2722,14 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
         if kw_text == "needs" && have_needs {
             fail_at(kw_line, kw_col, "duplicate needs clause in v1");
         }
+        if kw_text == "row" && have_row {
+            fail_at(kw_line, kw_col, "duplicate row clause in v1");
+        }
         if kw_text != "assurance" && have_assurance {
             fail_at(kw_line, kw_col, kw_text + " must come before assurance");
+        }
+        if (kw_text == "requires" || kw_text == "ensures" || kw_text == "effect" || kw_text == "capabilities" || kw_text == "needs" || kw_text == "fails") && have_row {
+            fail_at(kw_line, kw_col, kw_text + " must come before row");
         }
         if (kw_text == "requires" || kw_text == "ensures" || kw_text == "effect" || kw_text == "capabilities" || kw_text == "needs") && have_fails {
             fail_at(kw_line, kw_col, kw_text + " must come before fails");
@@ -2712,6 +2792,16 @@ fn parse_contract_clauses(mut p0: HParser, context: str) -> POut {
             let mut nclause: Node = new_node(63, kw_line, kw_col);
             nclause.sval = nset.n.sval;
             push(clauses, nclause);
+            continue;
+        }
+        if kw_text == "row" {
+            let var: TOut = expect_ident(p);
+            p = var.p;
+            have_row = true;
+            let mut rclause: Node = new_node(65, kw_line, kw_col);
+            rclause.label = "clause";
+            rclause.sval = var.text;
+            push(clauses, rclause);
             continue;
         }
         if kw_text == "assurance" {
@@ -3152,7 +3242,7 @@ fn parse_stmt(mut p0: HParser) -> POut {
         label = nm.text;
     }
     // Contracts v1: clauses are not statements.
-    if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_fails_clause(p) || at_needs_clause(p) || at_kw(p, "assurance") {
+    if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_fails_clause(p) || at_needs_clause(p) || at_row_clause(p) || at_kw(p, "assurance") {
         let clauses: POut = parse_contract_clauses(p, "placement");
         p = clauses.p;
     }
@@ -3479,7 +3569,7 @@ fn parse_stmt(mut p0: HParser) -> POut {
         p = kw.p;
         let nm: TOut = expect_ident(p);
         p = nm.p;
-        let tp: TOut = parse_type_params(p);
+        let tp: TOut = parse_type_params(p, false);
         p = tp.p;
         let o: TOut = expect_op(p, "(");
         p = o.p;
@@ -3968,8 +4058,17 @@ fn parse_func_recv(mut p0: HParser, allow_defaults: bool, receiver_type: str) ->
     let mut p: HParser = kw.p;
     let nm: TOut = expect_ident(p);
     p = nm.p;
-    let tp: TOut = parse_type_params(p);
+    // Row parameters only on top-level functions
+    // (allow_defaults): methods get the named error.
+    let tp: TOut = parse_type_params(p, allow_defaults);
     p = tp.p;
+    let mut tp_names: str = tp.text;
+    let mut row_param: str = "";
+    let tilde: int = find_ch(tp.text, "~");
+    if tilde >= 0 {
+        tp_names = substr(tp.text, 0, tilde);
+        row_param = substr(tp.text, tilde + 5, len(tp.text) - tilde - 5);
+    }
     let o: TOut = expect_op(p, "(");
     p = o.p;
     let pr: TOut = parse_params(p, allow_defaults, "methods", nm.text, allow_defaults, receiver_type);
@@ -4077,6 +4176,12 @@ fn parse_func_recv(mut p0: HParser, allow_defaults: bool, receiver_type: str) ->
             i = i + 1;
         }
     }
+    if row_param != "" {
+        let mut rparam: Node = new_node(65, kw.line, kw.col);
+        rparam.label = "param";
+        rparam.sval = row_param;
+        push(kids, rparam);
+    }
     let mut ci: int = 0;
     while ci < len(clauses.n.kids) {
         push(kids, clauses.n.kids[ci]);
@@ -4085,8 +4190,8 @@ fn parse_func_recv(mut p0: HParser, allow_defaults: bool, receiver_type: str) ->
     push(kids, body.n);
     n.kids = copy_arr(kids);
     // type params are recorded in name as "name<T,U>" when present.
-    if tp.text != "" {
-        n.name = nm.text + "<" + tp.text + ">";
+    if tp_names != "" {
+        n.name = nm.text + "<" + tp_names + ">";
     }
     return POut { p: p, n: n };
 }
@@ -4096,7 +4201,7 @@ fn parse_struct(mut p0: HParser) -> POut {
     let mut p: HParser = kw.p;
     let nm: TOut = expect_ident(p);
     p = nm.p;
-    let tp: TOut = parse_type_params(p);
+    let tp: TOut = parse_type_params(p, false);
     p = tp.p;
     let o: TOut = expect_op(p, "{");
     p = o.p;
@@ -4428,7 +4533,7 @@ fn parse_program(mut p0: HParser) -> POut {
         }
         // Contracts v1: clause keywords only belong between a
         // function's return type and its body.
-        if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_fails_clause(p) || at_needs_clause(p) || at_kw(p, "assurance") {
+        if at_kw(p, "requires") || at_kw(p, "ensures") || at_kw(p, "invariant") || at_kw(p, "effect") || at_kw(p, "capabilities") || at_fails_clause(p) || at_needs_clause(p) || at_row_clause(p) || at_kw(p, "assurance") {
             let clauses: POut = parse_contract_clauses(p, "placement");
             p = clauses.p;
         }
@@ -5016,7 +5121,7 @@ fn parse_enum(mut p0: HParser) -> POut {
     let mut p: HParser = kw.p;
     let nm: TOut = expect_ident(p);
     p = nm.p;
-    let tp: TOut = parse_type_params(p);
+    let tp: TOut = parse_type_params(p, false);
     p = tp.p;
     let o: TOut = expect_op(p, "{");
     p = o.p;
@@ -5078,7 +5183,7 @@ fn parse_trait(mut p0: HParser) -> POut {
     let mut p: HParser = kw.p;
     let nm: TOut = expect_ident(p);
     p = nm.p;
-    let tp: TOut = parse_type_params(p);
+    let tp: TOut = parse_type_params(p, false);
     p = tp.p;
     if tp.text != "" {
         fail_at(kw.line, kw.col, "generic traits are not supported in v1");

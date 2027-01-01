@@ -153,6 +153,16 @@ class FuncDef:
     # desugar (needs.py) monomorphises the function per
     # provider assignment and clears this on every clone.
     needs: object = None
+    # Row polymorphism: row_params is the declared row
+    # variables (`fn map<T, row R>(...)`, at most one in
+    # v1) and row_var the variable named by the trailing
+    # `row R` clause (the function's row is its concrete
+    # capabilities/needs/fails clauses unioned with R).
+    # Last fields so positional construction keeps working;
+    # generic instantiations and needs clones deepcopy
+    # both. Erased at runtime.
+    row_params: object = None
+    row_var: object = None
 
 
 @dataclass

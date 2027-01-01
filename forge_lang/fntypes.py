@@ -9,6 +9,7 @@ A fn type is a plain string, like every other Qasida type:
     "fn(int) -> int capabilities { console }"
     "fn(int) -> Result<int, Err> capabilities {}"
     "fn(int) -> Result<int, Err> needs { fs } fails { Io }"
+    "fn(T) -> T row R"    -- row variable (below)
 
 The trailing row (capabilities/needs/fails, in
 fn-declaration clause order) is part of the type: a
@@ -33,6 +34,22 @@ type (fn_mangle ignores the row). Unlike a needs row, a
 capabilities row carries no provide scope, so it may sit
 in a container type (struct field, array element).
 
+Row polymorphism: a function may bind one row variable,
+`fn map<T, row R>(xs: [T], f: fn(T) -> T row R) -> [T]
+row R`. The variable stands for the callback's whole
+row (capabilities + needs + fails triple); the trailing
+`row R` clause declares the function's own row as the
+concrete clauses it also carries (capabilities/needs/
+fails, usually none) unioned with R. At a call site R
+binds to the callback argument's row, so a pure callback
+keeps the caller capability-free, a console callback
+joins console at the call site, a needs callback is
+created (and its provider captured) at the call site,
+and a fails callback's variants join the caller's error
+set. A row variable may only appear as the trailing row
+of a direct parameter fn type of its binder (v1); it is
+erased at runtime like every row.
+
 The parser (parser.py::parse_type) is the single funnel that
 produces these spellings; everything here consumes them.
 """
@@ -51,7 +68,7 @@ def is_fn_type(t):
     return isinstance(t, str) and t.startswith(FN_PREFIX)
 
 
-def row_suffix(needs=None, fails=None, caps=None):
+def row_suffix(needs=None, fails=None, caps=None, row_var=None):
     """Canonical row suffix, clause order capabilities,
     needs, fails: " capabilities { console } needs { fs }".
 
@@ -65,6 +82,11 @@ def row_suffix(needs=None, fails=None, caps=None):
     producer declared no such clause; it never parses from
     source.
     """
+    if row_var:
+        # A row variable is the whole row; concrete clauses
+        # never combine with it inside one fn type (the
+        # parser rejects that spelling).
+        return " row " + row_var
     out = ""
     if caps is not None:
         if caps == ["*"]:
@@ -123,7 +145,7 @@ def lambda_cap_row(expr):
 
 
 def fn_type_string(params, ret, needs=None, fails=None,
-                   caps=None):
+                   caps=None, row_var=None):
     """Build the canonical fn-type string.
 
     params is a list of (name, type) pairs (the FuncDef.params
@@ -134,11 +156,11 @@ def fn_type_string(params, ret, needs=None, fails=None,
     for p in params:
         types.append(p[1] if isinstance(p, tuple) else p)
     return ("fn(" + ", ".join(types) + ") -> " + ret
-            + row_suffix(needs, fails, caps))
+            + row_suffix(needs, fails, caps, row_var))
 
 
 def _row_split(t):
-    """Split a fn type into (base, needs, fails, caps).
+    """Split a fn type into (base, needs, fails, caps, row_var).
 
     The row is a trailing ` capabilities { ... }` and/or
     ` needs { ... }` and/or ` fails { ... }` after the
@@ -153,7 +175,22 @@ def _row_split(t):
     is the outer row.
     """
     needs, fails, caps = [], None, None
+    row_var = None
     base = t
+    # Trailing ` row R`: the whole row is the variable.
+    # Same innermost-binding rule as the concrete groups:
+    # a row after a fn-typed return belongs to the inner
+    # type unless a concrete group precedes it.
+    idx = base.rfind(" row ")
+    if idx >= 0:
+        tail = base[idx + 5:]
+        if tail.isidentifier():
+            cand = base[:idx]
+            parts = _fn_parts_raw(cand)
+            if not (parts is not None and is_fn_type(parts[1])
+                    and not cand.endswith("}")):
+                row_var = tail
+                base = cand
     for kw in ("fails", "needs", "capabilities"):
         marker = " " + kw + " {"
         idx = base.rfind(marker)
@@ -174,7 +211,7 @@ def _row_split(t):
         else:
             caps = names
         base = cand
-    return base, needs, fails, caps
+    return base, needs, fails, caps, row_var
 
 
 def fn_row(t):
@@ -187,7 +224,7 @@ def fn_row(t):
     """
     if not is_fn_type(t):
         return [], None
-    _base, needs, fails, _caps = _row_split(t)
+    _base, needs, fails, _caps, _rv = _row_split(t)
     return needs, fails
 
 
@@ -199,6 +236,14 @@ def fn_cap_row(t):
     if not is_fn_type(t):
         return None
     return _row_split(t)[3]
+
+
+def fn_row_var(t):
+    """Row variable of a fn type string ("R" for
+    `fn(T) -> T row R`), or None. Non-fn types give None."""
+    if not is_fn_type(t):
+        return None
+    return _row_split(t)[4]
 
 
 def strip_row(t):
@@ -216,7 +261,21 @@ def row_accepts(value_t, expected_t):
     expected type with no such clause is TOP (anything
     fits); otherwise the value's set must be declared and
     a subset (an undeclared/TOP value fits only TOP).
+    Row variables: an expected `row R` binds to any value
+    row (concrete or another variable); a value `row R`
+    is abstract -- it fits only an expected row that
+    covers every instantiation (needs all four kinds,
+    capabilities/fails TOP), never a narrower concrete
+    row, so an abstract callback cannot be laundered
+    into a pure parameter.
     """
+    if fn_row_var(expected_t):
+        return True
+    if fn_row_var(value_t):
+        e_needs, e_fails = fn_row(expected_t)
+        return (set(SERVICE_KINDS) <= set(e_needs)
+                and fn_cap_row(expected_t) is None
+                and e_fails is None)
     v_needs, v_fails = fn_row(value_t)
     e_needs, e_fails = fn_row(expected_t)
     if not set(v_needs) <= set(e_needs):
@@ -249,6 +308,14 @@ def join_fn_type(a, b):
         return None
     if strip_row(a) != strip_row(b):
         return None
+    if fn_row_var(a) or fn_row_var(b):
+        # Abstract row joined with anything: only the
+        # plain TOP spelling covers every instantiation
+        # (needs all-kinds cannot be spelled in a
+        # container element type, so plain is the join;
+        # storing an abstract callback is rejected by
+        # the needs escape check before this matters).
+        return strip_row(a)
     a_needs, a_fails = fn_row(a)
     b_needs, b_fails = fn_row(b)
     needs = [k for k in SERVICE_KINDS
@@ -572,3 +639,37 @@ def find_fn_types(program, extra_types=None):
     for t in extra_types or []:
         add(t)
     return sorted(found, key=lambda t: (fn_depth(t), t))
+
+
+def row_carrier_args(params, row_var, args):
+    """Callback argument expressions binding `row_var`.
+
+    params is the callee's [(name, type)] list; a carrier
+    is a parameter whose fn type carries `row <row_var>`.
+    args are the call-site argument nodes as written
+    (positional fill from the left, NamedArg nodes --
+    duck-typed by .name/.expr -- fill by name; defaults
+    never bind a carrier, the checker rejects a defaulted
+    carrier). Returns the unwrapped carrier argument
+    expressions in parameter order (possibly empty for a
+    malformed call the checker will reject)."""
+    if not row_var:
+        return []
+    supplied = {}
+    pos = 0
+    for a in args:
+        name = getattr(a, "name", None)
+        inner = getattr(a, "expr", None)
+        if name is not None and inner is not None \
+                and type(a).__name__ == "NamedArg":
+            supplied[name] = inner
+        else:
+            if pos < len(params):
+                supplied[params[pos][0]] = a
+            pos += 1
+    out = []
+    for pname, ptype in params:
+        if fn_row_var(ptype) == row_var \
+                and pname in supplied:
+            out.append(supplied[pname])
+    return out

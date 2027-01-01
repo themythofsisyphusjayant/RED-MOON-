@@ -86,7 +86,7 @@ fn guide_text(stdlib: str) -> str {
     out = out + "            on Result<T, E> (declared set covers inferred errors); needs\n";
     out = out + "            { fs, clock, stdio, env } declares services; assurance\n";
     out = out + "            checked|contracted|proved. Order: requires, ensures, effect,\n";
-    out = out + "            capabilities, needs, fails, assurance.\n";
+    out = out + "            capabilities, needs, fails, row R, assurance.\n";
     out = out + "            Declaring stronger than inferred is an error naming the\n";
     out = out + "            witness. Dump: check --dump-contracts/-effects/-capabilities/\n";
     out = out + "            -assurance; --capability-diff OLD NEW; --untrusted.\n";
@@ -94,7 +94,7 @@ fn guide_text(stdlib: str) -> str {
     out = out + "            Callers declare needs { fs } too, or supply: provide { fs: memfs } { load(\"a.txt\"); }\n";
     out = out + "            Fake under provide, real in main (RealFs/RealClock/RealStdio/RealEnv); static dispatch;\n";
     out = out + "            writes visible after; handle cannot escape; capabilities none + fake proves no real IO.\n";
-    out = out + "            Ops: fs_read/fs_write/fs_exists, clock_now/clock_advance, stdio_print, env_get over getenv(); rows: fn(T) -> T capabilities {} / needs { fs } callbacks, map_fs/filter_fs/reduce_fs (+clock/stdio/env); b.f(x) calls a fn-typed field through its row; a file effect total default gives the [] row.\n";
+    out = out + "            Ops: fs_read/fs_write/fs_exists, clock_now/clock_advance, stdio_print, env_get over getenv(); rows: fn(T) -> T capabilities {} / needs { fs } callbacks; row polymorphism: fn map<T, row R>(xs: [T], f: fn(T) -> T row R) -> [T] row R binds the callback capabilities/needs/fails row at the call site (filter/reduce/comp_* too; map_fs/filter_fs/reduce_fs +clock/stdio/env remain explicit concrete spellings); b.f(x) calls a fn-typed field through its row; a file effect total default gives the [] row.\n";
     out = out + "Concurrency: scope { spawn worker(arg); } joins tasks at `}` (worker:\n";
     out = out + "            void, 0/1 int arg). Shared state = int handles: atomic_new/\n";
     out = out + "            load/store/fetch_add/cas/free; bounded chan_new/send/recv\n";

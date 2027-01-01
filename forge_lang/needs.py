@@ -65,6 +65,19 @@ a lambda/nested fn is likewise an escape (the provider
 value itself may still be captured outside a provide
 block, as an ordinary struct value).
 
+Row polymorphism: `fn map<T, row R>(xs, f: fn(T) -> T
+row R) -> [T] row R` binds R to the callback's row at
+the call site. The needs part needs no provider in map
+itself: the callback closure captures its provider at
+creation (the call site), where creation is checked as
+above, so map serves pure and needs callbacks alike and
+the per-kind map_fs family is only the concrete spelling.
+An abstract row-R callback may be passed, let-bound and
+called inside its binder, but storing, returning,
+spawning, deferring or capturing it escapes: its needs
+are unknown until R binds, so no scope here can cover
+them.
+
 v1 limits: service kinds are fs, clock, stdio, env
 (env is read-only: env_get, backed by the getenv()
 builtin; "" means unset, matching PvEnv);
@@ -83,7 +96,13 @@ import copy
 
 from . import ast_nodes as A
 from .errors import ForgeError
-from .fntypes import declared_cap_row, fn_row, fn_type_string, lambda_cap_row
+from .fntypes import (
+    declared_cap_row,
+    fn_row,
+    fn_row_var,
+    fn_type_string,
+    lambda_cap_row,
+)
 
 KINDS = ("fs", "clock", "stdio", "env")
 PROVIDERS = {
@@ -169,6 +188,7 @@ class _Resolver:
         self.used_default = set()
         self.current_fn = ""
         self.current_ret_needs = []
+        self.current_row_var = None
 
     # -- helpers -------------------------------------------------
     def _require(self, name, line, col):
@@ -219,7 +239,10 @@ class _Resolver:
         return None
 
     def _row_needs_of(self, expr, st):
-        """Needs row of a value expression, [] if none."""
+        """Needs row of a value expression, [] if none.
+        An abstract row-variable callback gives the
+        sentinel ["row:R"]: its needs are unknown until
+        the row binds at the binder's call site."""
         if isinstance(expr, A.Lambda):
             return list(getattr(expr, "needs", None) or [])
         if isinstance(expr, A.Var):
@@ -229,6 +252,8 @@ class _Resolver:
                 if callee is not None:
                     return list(callee.needs)
             t = self._type_of(expr, st)
+            if t and fn_row_var(t):
+                return [f"row:{fn_row_var(t)}"]
             return fn_row(t)[0] if t else []
         if isinstance(expr, A.Call):
             fn = self.funcs.get(expr.name)
@@ -236,17 +261,32 @@ class _Resolver:
                 return fn_row(fn.ret)[0]
         return []
 
+    def _row_escape(self, sentinel, ctx, line, col):
+        raise ForgeError(
+            f"callback row '{sentinel[4:]}' cannot escape "
+            f"its provide scope ({ctx}): its needs bind "
+            f"only at the row-polymorphic call site",
+            line, col)
+
     def _check_row_escape(self, expr, st):
         """Reject storing/escaping a row-carrying value."""
         kinds = self._row_needs_of(expr, st)
         if not kinds:
             return kinds
+        sentinel = next(
+            (k for k in kinds if k.startswith("row:")), None)
         if st.capture and not set(kinds) <= set(
                 st.lambda_needs):
+            if sentinel:
+                self._row_escape(sentinel, "capture",
+                                 expr.line, expr.col)
             self._escape(kinds[0], "capture",
                          expr.line, expr.col)
         if st.ctx in ("pass", "let", "use", "call"):
             return kinds
+        if sentinel:
+            self._row_escape(sentinel, st.ctx,
+                             expr.line, expr.col)
         if st.ctx == "return" and set(kinds) <= set(
                 self.current_ret_needs):
             return kinds
@@ -357,7 +397,10 @@ class _Resolver:
         for impl in (self.program.impls or []):
             for m in impl.methods:
                 types += [t for _n, t in m.params] + [m.ret]
-        if any(fn_row(t)[0] for t in types):
+        if any(fn_row(t)[0] or fn_row_var(t) for t in types):
+            return True
+        if any(getattr(fn, "row_params", None)
+               for fn in self.program.funcs):
             return True
         roots = [fn.body for fn in self.program.funcs
                  if fn.body is not None]
@@ -425,6 +468,7 @@ class _Resolver:
 
     def _transform_root(self, fn):
         self.current_fn = fn.name
+        self.current_row_var = getattr(fn, "row_var", None)
         self.current_ret_needs = fn_row(fn.ret)[0]
         self.used_default = set()
         env = {}
@@ -454,6 +498,7 @@ class _Resolver:
     def _make_clone(self, name, assignment, emit=True):
         fn = self.needs_fns[name]
         self.current_fn = name
+        self.current_row_var = getattr(fn, "row_var", None)
         self.current_ret_needs = fn_row(fn.ret)[0]
         clone = copy.deepcopy(fn)
         clone.name = self._clone_name(name, assignment)
@@ -732,16 +777,30 @@ class _Resolver:
         if isinstance(expr, A.IndirectCall):
             callee_kinds = self._row_needs_of(expr.callee, st)
             if callee_kinds:
+                sentinel = next(
+                    (k for k in callee_kinds
+                     if k.startswith("row:")), None)
                 if st.capture and not set(callee_kinds) <= set(
                         st.lambda_needs):
+                    if sentinel:
+                        self._row_escape(
+                            sentinel, "capture",
+                            expr.line, expr.col)
                     self._escape(callee_kinds[0], "capture",
                                  expr.line, expr.col)
                 if st.ctx in ("spawn", "defer"):
+                    if sentinel:
+                        self._row_escape(
+                            sentinel, st.ctx,
+                            expr.line, expr.col)
                     self._escape(callee_kinds[0], st.ctx,
                                  expr.line, expr.col)
-                self._require_env(
-                    callee_kinds, st, "indirect call",
-                    expr.line, expr.col)
+                concrete = [k for k in callee_kinds
+                            if not k.startswith("row:")]
+                if concrete:
+                    self._require_env(
+                        concrete, st, "indirect call",
+                        expr.line, expr.col)
             expr.callee = self._expr(
                 expr.callee, st.derive(ctx="call"))
             expr.args = [self._expr(
@@ -775,6 +834,12 @@ class _Resolver:
         legal where every service is provided/propagated;
         the clone for that assignment is enqueued."""
         callee = self.needs_fns[expr.name]
+        if getattr(callee, "row_params", None):
+            raise ForgeError(
+                f"row-polymorphic function '{expr.name}' "
+                f"cannot be used as a value in v1; call it "
+                f"(the call binds the row)",
+                expr.line, expr.col)
         if getattr(callee, "type_params", None):
             raise ForgeError(
                 f"generic function '{expr.name}' cannot be "
@@ -908,18 +973,36 @@ class _Resolver:
                 or call.name in st.capture_types:
             t = st.locals.get(call.name) \
                 or st.capture_types.get(call.name)
-            kinds = fn_row(t)[0] if t else []
+            if t and fn_row_var(t):
+                kinds = [f"row:{fn_row_var(t)}"]
+            else:
+                kinds = fn_row(t)[0] if t else []
             if kinds:
+                sentinel = next(
+                    (k for k in kinds
+                     if k.startswith("row:")), None)
                 if st.capture and not set(kinds) <= set(
                         st.lambda_needs):
+                    if sentinel:
+                        self._row_escape(
+                            sentinel, "capture",
+                            call.line, call.col)
                     self._escape(kinds[0], "capture",
                                  call.line, call.col)
                 if st.ctx in ("spawn", "defer"):
+                    if sentinel:
+                        self._row_escape(
+                            sentinel, st.ctx,
+                            call.line, call.col)
                     self._escape(kinds[0], st.ctx,
                                  call.line, call.col)
-                self._require_env(
-                    kinds, st, f"call through '{call.name}'",
-                    call.line, call.col)
+                concrete = [k for k in kinds
+                            if not k.startswith("row:")]
+                if concrete:
+                    self._require_env(
+                        concrete, st,
+                        f"call through '{call.name}'",
+                        call.line, call.col)
         call.args = [self._expr(a, st.derive(ctx=self._arg_ctx(st)))
                      for a in call.args]
         return call

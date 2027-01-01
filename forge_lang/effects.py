@@ -58,6 +58,13 @@ process plus the spawned function's set. A declared
 default, `capabilities partial` opt-out) narrower than the
 inferred set is a checker error with a witness chain to the
 builtin or unknown shape that exercises the missing domain.
+Row polymorphism: a `row R` function's summary carries
+the abstract sentinel row:R beside its concrete domains;
+a call site joins the concrete part plus the callback
+argument's capability row (binding R), so map with a
+pure callback is capability-free and map with a console
+callback joins console at the call site, witnessed
+through the higher-order call.
 `total` implies the empty set; `never_panics` constrains
 panics, not capabilities; declared `unconfined` imposes no
 capability ceiling, and an inferred unconfined level from a
@@ -86,9 +93,11 @@ from .fntypes import (
     declared_cap_row,
     fn_cap_row,
     fn_parts,
+    fn_row_var,
     fn_type_string,
     is_fn_type,
     lambda_cap_row,
+    row_carrier_args,
 )
 
 LEVELS = {"total": 0, "never_panics": 1, "unconfined": 2}
@@ -220,9 +229,14 @@ ALL_CAPABILITIES = frozenset(CAPABILITIES)
 
 
 def format_cap_set(caps):
-    """Canonical set rendering: [console, file], [] empty."""
-    return "[" + ", ".join(c for c in CAPABILITIES
-                            if c in caps) + "]"
+    """Canonical set rendering: [console, file], [] empty.
+    Abstract row sentinels render after the concrete
+    domains: [console, row R]."""
+    shown = [c for c in CAPABILITIES if c in caps]
+    shown += sorted(
+        "row " + c[4:] for c in caps
+        if isinstance(c, str) and c.startswith("row:"))
+    return "[" + ", ".join(shown) + "]"
 
 
 # Builtin return types for the walker's local type tracking
@@ -564,6 +578,10 @@ class EffectAnalysis:
         file_default = getattr(fn, "file_capabilities", None)
         if file_default is not None:
             return "file-default", set(file_default)
+        if getattr(fn, "row_var", None):
+            # Row clause alone: concrete ceiling is empty,
+            # the abstract row covers the sentinel.
+            return "declared", set()
         return "inferred", None
 
     def _check_capabilities(self):
@@ -580,17 +598,20 @@ class EffectAnalysis:
             witness = self._cap_witness(key, cap)
             if witness is None:
                 witness = "inference bound reached"
+            shown_ceiling = set(ceiling)
+            if getattr(fn, "row_var", None):
+                shown_ceiling.add(f"row:{fn.row_var}")
             if source == "file-default":
                 raise ForgeError(
                     f"function '{key}' falls under the "
                     f"file capabilities default "
-                    f"{format_cap_set(ceiling)} but its "
+                    f"{format_cap_set(shown_ceiling)} but its "
                     f"inferred capabilities include {cap} "
                     f"(witness: {witness})",
                     fn.line, fn.col)
             raise ForgeError(
                 f"function '{key}' declares capabilities "
-                f"{format_cap_set(ceiling)} but its "
+                f"{format_cap_set(shown_ceiling)} but its "
                 f"inferred capabilities include {cap} "
                 f"(witness: {witness})",
                 fn.line, fn.col)
@@ -680,9 +701,12 @@ class EffectAnalysis:
             source, ceiling = self._cap_governing(fn)
             shown = format_cap_set(self.cap_summaries[key])
             if ceiling is not None:
+                shown_ceiling = set(ceiling)
+                if getattr(fn, "row_var", None):
+                    shown_ceiling.add(f"row:{fn.row_var}")
                 lines.append(
                     f"fn {key}: {shown} ({source} "
-                    f"{format_cap_set(ceiling)})")
+                    f"{format_cap_set(shown_ceiling)})")
             else:
                 lines.append(f"fn {key}: {shown} ({source})")
         return lines
@@ -743,6 +767,42 @@ class EffectAnalysis:
         self._caps |= self.cap_summaries.get(
             key, ALL_CAPABILITIES)
         self._cap_events.append(("call", key, 0, 0, None))
+
+    def _caps_of_type(self, t):
+        """Capability set of a callback value type: its
+        declared row, the abstract sentinel for a row
+        variable, or all six when undeclared/unknown."""
+        if is_fn_type(t):
+            row_var = fn_row_var(t)
+            if row_var:
+                return {f"row:{row_var}"}
+            caps = fn_cap_row(t)
+            if caps is not None and "*" not in caps:
+                return set(caps)
+        return set(ALL_CAPABILITIES)
+
+    def _cap_row_call(self, key, callee, call, arg_types):
+        """Join a row-polymorphic call: the callee's
+        concrete summary (abstract sentinel stripped)
+        plus each carrier callback argument's capability
+        row, binding the row variable at this call site.
+        The leaf event witnesses through the higher-order
+        call to the callback."""
+        concrete = {c for c in self.cap_summaries.get(
+            key, ALL_CAPABILITIES)
+            if not (isinstance(c, str)
+                    and c.startswith("row:"))}
+        self._caps |= concrete
+        self._cap_events.append(("call", key, 0, 0, None))
+        unwrapped = [a.expr if isinstance(a, A.NamedArg)
+                     else a for a in call.args]
+        by_id = {id(a): t for a, t in zip(unwrapped, arg_types)}
+        for carrier in row_carrier_args(
+                callee.params, callee.row_var, call.args):
+            caps = self._caps_of_type(by_id.get(id(carrier)))
+            cb = carrier.name if isinstance(
+                carrier, A.Var) else "indirect call"
+            self._cap_leaf(caps, f"{key} -> {cb}", call)
 
     def _note_binding_type(self, t, node):
         if t in self.drop_structs:
@@ -898,8 +958,8 @@ class EffectAnalysis:
         if isinstance(stmt, A.Spawn):
             self._join(2, "spawn operation", stmt)
             self._cap_leaf({"process"}, "spawn operation", stmt)
-            for arg in stmt.call.args:
-                self._walk_expr(arg, facts)
+            arg_types = [self._walk_expr(arg, facts)
+                         for arg in stmt.call.args]
             # The spawned function's IO happens because the
             # spawner asked for it: join its set (and record
             # the edge for witness chains). An extern or
@@ -910,7 +970,11 @@ class EffectAnalysis:
                 key = self.alias.get(stmt.call.name,
                                      stmt.call.name)
                 self._callees.add(key)
-                self._cap_call(key)
+                if getattr(callee, "row_var", None):
+                    self._cap_row_call(
+                        key, callee, stmt.call, arg_types)
+                else:
+                    self._cap_call(key)
             else:
                 self._cap_leaf(ALL_CAPABILITIES,
                                "spawn operation", stmt)
@@ -1205,11 +1269,15 @@ class EffectAnalysis:
         """Join an indirect call's capabilities: exactly
         the fn type's capability row when it declares one,
         else all six (plain/TOP row: unknown callee)."""
-        caps = fn_cap_row(ft) if is_fn_type(ft) else None
-        if caps is not None and "*" not in caps:
-            self._cap_leaf(set(caps), text, node)
+        if is_fn_type(ft) and fn_row_var(ft):
+            self._cap_leaf({f"row:{fn_row_var(ft)}"},
+                           text, node)
         else:
-            self._cap_leaf(ALL_CAPABILITIES, text, node)
+            caps = fn_cap_row(ft) if is_fn_type(ft) else None
+            if caps is not None and "*" not in caps:
+                self._cap_leaf(set(caps), text, node)
+            else:
+                self._cap_leaf(ALL_CAPABILITIES, text, node)
         parts = fn_parts(ft) if is_fn_type(ft) else None
         return parts[1] if parts else "?"
 
@@ -1452,15 +1520,19 @@ class EffectAnalysis:
         # as in check_call.
         callee = self.spec_funcs.get(name)
         if callee is not None:
-            for a in expr.args:
-                self._walk_expr(a, facts)
+            arg_types = [self._walk_expr(a, facts)
+                         for a in expr.args]
             key = self.alias.get(name, name)
             if getattr(callee, "is_extern", False):
                 self._join(2, f"call to '{name}'", expr)
                 self._cap_leaf(ALL_CAPABILITIES, name, expr)
             else:
                 self._callees.add(key)
-                self._cap_call(key)
+                if getattr(callee, "row_var", None):
+                    self._cap_row_call(
+                        key, callee, expr, arg_types)
+                else:
+                    self._cap_call(key)
                 self._join(self.summaries.get(key, 2),
                            f"call to '{key}'", expr)
                 if getattr(callee, "requires", None) is not None \

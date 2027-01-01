@@ -1,17 +1,24 @@
 // Qasida — higher-order functions (Top-500 #102).
 // Import with: import "hof.fg";
 // map / filter / reduce over arrays, driven by function
-// values (item 103). Generic over T: one definition serves
-// [int], [str] and any other element type.
-//   map<T>(xs, f)       -> [f(x) for x in xs]
-//   filter<T>(xs, pred) -> [x for x in xs if pred(x)]
-//   reduce<T>(xs, f, init) -> f(...f(f(init, xs[0]), xs[1])...)
-// v1 limits: no closures (item 101 still GAP) — the function
-// must be a named function, not a lambda capturing locals.
-// Verified 21 Nov 2026 (function-values slice): hof_demo.fg
-// under both compilers + independent Python replica.
+// values (item 103). Generic over T and over the
+// callback's effect row R (capabilities + needs + fails):
+// one definition serves [int], [str] and any other
+// element type, with a pure, console, needs-{fs} or
+// fails-{Io} callback alike — the row binds at the call
+// site, so a pure callback keeps the caller
+// capability-free, a console callback joins console at
+// the call, a needs callback captures its provider where
+// it is created (provide block or real default), and a
+// fails callback's variants join the caller's error set.
+//   map<T, row R>(xs, f)       -> [f(x) for x in xs]
+//   filter<T, row R>(xs, pred) -> [x for x in xs if pred(x)]
+//   reduce<T, row R>(xs, f, init)
+//       -> f(...f(f(init, xs[0]), xs[1])...)
+// The concrete per-kind family in provide.fg (map_fs,
+// filter_clock, ...) remains as the explicit spelling.
 
-fn map<T>(xs: [T], f: fn(T) -> T) -> [T] {
+fn map<T, row R>(xs: [T], f: fn(T) -> T row R) -> [T] row R {
     let mut out: [T] = [];
     for x in xs {
         push(out, f(x));
@@ -19,7 +26,7 @@ fn map<T>(xs: [T], f: fn(T) -> T) -> [T] {
     return out;
 }
 
-fn filter<T>(xs: [T], pred: fn(T) -> bool) -> [T] {
+fn filter<T, row R>(xs: [T], pred: fn(T) -> bool row R) -> [T] row R {
     let mut out: [T] = [];
     for x in xs {
         if pred(x) {
@@ -29,7 +36,7 @@ fn filter<T>(xs: [T], pred: fn(T) -> bool) -> [T] {
     return out;
 }
 
-fn reduce<T>(xs: [T], f: fn(T, T) -> T, init: T) -> T {
+fn reduce<T, row R>(xs: [T], f: fn(T, T) -> T row R, init: T) -> T row R {
     let mut acc: T = init;
     for x in xs {
         acc = f(acc, x);

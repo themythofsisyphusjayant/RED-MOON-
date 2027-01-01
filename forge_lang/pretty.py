@@ -216,6 +216,8 @@ class Formatter:
         if getattr(fn, "fails", None) is not None:
             self.emit(1, "fails { " + ", ".join(fn.fails) + " }"
                       if fn.fails else "fails {}")
+        if getattr(fn, "row_var", None) is not None:
+            self.emit(1, f"row {fn.row_var}")
         if getattr(fn, "assurance", None) is not None:
             self.emit(1, f"assurance {fn.assurance}")
 
@@ -303,13 +305,16 @@ class Formatter:
             params = fmt_params(fn.params, getattr(fn, "defaults", None),
                                 getattr(fn, "variadic", -1))
             ret = f" -> {fn.ret}" if fn.ret != "void" else ""
-            tp = f"<{', '.join(fn.type_params)}>" if getattr(fn, "type_params", None) else ""
+            tp_items = list(getattr(fn, "type_params", None) or []) + [
+                f"row {r}" for r in (
+                    getattr(fn, "row_params", None) or [])]
+            tp = f"<{', '.join(tp_items)}>" if tp_items else ""
             if getattr(fn, "is_extern", False):
                 self.emit(0, f"extern fn {fn.name}({params}){ret};")
             elif any(getattr(fn, a, None) is not None for a in
                      ("requires", "ensures", "effect",
                       "capabilities", "needs", "fails",
-                      "assurance")):
+                      "row_var", "assurance")):
                 # Contracts v1 + effect/capability/fails/
                 # assurance levels: one clause per line,
                 # indented, fixed order (requires, ensures,

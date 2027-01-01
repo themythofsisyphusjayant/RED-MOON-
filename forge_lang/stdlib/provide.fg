@@ -299,9 +299,9 @@ fn pvenv_set_mut(mut env: [PvEnv], key: str, val: str) -> bool {
 // needs callback where the parameter row does not cover
 // it, storing one in a container, or calling map_fs
 // with no fs in scope is a checker error naming fs.
-// One family per service kind (row polymorphism is not
-// in v1); the plain map/filter/reduce in hof.fg remain
-// for pure callbacks.
+// One family per service kind, as the explicit concrete
+// spelling; the plain map/filter/reduce in hof.fg are
+// row-polymorphic and serve needs callbacks directly.
 
 fn map_fs<T>(xs: [T], f: fn(T) -> T needs { fs }) -> [T] needs { fs } {
     let mut out: [T] = [];

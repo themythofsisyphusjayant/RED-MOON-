@@ -42,7 +42,8 @@ def format_fn_signature(fn):
     clauses (canonical clause order) when declared, so docgen, LSP
     hover/completion/signature help, and graph all surface the same
     service and error surface the checker enforces."""
-    tparams = getattr(fn, "type_params", None) or []
+    tparams = list(getattr(fn, "type_params", None) or []) + [
+        f"row {r}" for r in (getattr(fn, "row_params", None) or [])]
     gen = f"<{', '.join(tparams)}>" if tparams else ""
     params = fmt_params(
         fn.params,
@@ -61,6 +62,8 @@ def format_fn_signature(fn):
     fails = getattr(fn, "fails", None)
     if fails is not None:
         clauses += " fails { " + ", ".join(fails) + " }" if fails else " fails {}"
+    if getattr(fn, "row_var", None):
+        clauses += f" row {fn.row_var}"
     return f"{prefix}fn {fn.name}{gen}({params}){ret}{clauses}"
 
 

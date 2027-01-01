@@ -8,6 +8,49 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Row polymorphism v1: a higher-order function can be
+  generic over its callback's whole row --
+  `fn map<T, row R>(xs: [T], f: fn(T) -> T row R) -> [T] row R`
+  binds capabilities, needs, and fails at the call site.
+  The trailing `row R` clause (order: requires, ensures,
+  effect, capabilities, needs, fails, row, assurance)
+  unions the function's concrete clauses with R. A pure
+  callback through `map` keeps a `capabilities none`
+  caller capability-free; a console or undeclared
+  callback joins console / all six at the call site with
+  a witness through `map`; a `needs { fs }` callback
+  captures the provider in scope where the value is
+  created, so a fake under `provide` swaps through plain
+  map/filter/reduce and the real default is captured in
+  main, while an unprovided needs callback rejects
+  naming the service; a `fails { Io }` callback through
+  an apply-shaped row function makes the caller's
+  inferred error set exactly { Io }. stdlib `hof.fg`
+  map/filter/reduce and `comp.fg`
+  comp_range_map/comp_filter_map/comp_range_filter are
+  row-polymorphic (multiple carriers may share one row
+  variable; their rows union); `provide.fg`
+  map_fs/filter_fs/reduce_fs (+clock/stdio/env) remain
+  the explicit concrete spellings. The abstract callback
+  inside the binder may be passed on, let-bound, and
+  called; it may not be stored, returned, spawned,
+  deferred, or captured -- its needs bind only at the
+  row-polymorphic call site. Both compilers; hosted
+  compiler rebuilt; guide Promises/Services name the row
+  clause and the row-polymorphic spelling. Limits: one
+  row variable per function, only as the trailing row of
+  a direct parameter fn type (not in containers, return
+  types, let annotations, lambda signatures, nested fn
+  types, struct fields, aliases, or casts; concrete
+  clauses never combine with `row R` in one fn type); a
+  row-polymorphic function cannot be used as a value or
+  overloaded; the carrier parameter cannot have a
+  default; effect level (total/never_panics) is not
+  row-polymorphic, so an indirect call is still
+  unconfined; fails exactness is TOP through container
+  elements and reduce init flow (sound, imprecise); a
+  lambda cannot declare a row clause.
+
 - Test migration batch 32: the 1 Jan 2027 library
   daily-ten tests (dice_v1, cidr_v1, hamming_v1, doi_v1,
   mime_v1, cron_v1, jaccard_v1, braille_v1,
