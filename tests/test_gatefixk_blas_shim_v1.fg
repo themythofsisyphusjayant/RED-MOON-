@@ -1,0 +1,113 @@
+// --blas shim regression: shim applies to the current runtime header, survives runtime body drift, and raises on a missing definition (probe: the shim check logic is the test; every check reported to and counted by the harness).
+//
+// Converted from tests/test_gatefixk_blas_shim_v1.py (89 Python lines, deleted):
+// the same checks, expected outputs,
+// and final lines, run by the
+// bespoke entry point of the
+// shared Qasida harness
+// (forge_lang/tools_qasida/migtest_harness.fg)
+// as in the original. Run with
+// `qasida test --timeout 3600 tests/test_gatefixk_blas_shim_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_gatefixk_blas_shim_v1() -> bool {
+    return mt_run_bespoke34(
+        "gatefixk_blas_shim_v1",
+        "#!/usr/bin/env python3\n" +
+        "\"\"\"Own test: the --blas shim must survive runtime body edits.\n" +
+        "\n" +
+        "Regression (1 Jan 2027): the shim replaced the runtime's\n" +
+        "forge_parallel_matmul by exact whole-body text match. The\n" +
+        "perf slice added one line to that body\n" +
+        "(`forge_ever_spawned = 1;`), the match silently stopped\n" +
+        "applying, and --blas became a no-op that still linked BLAS\n" +
+        "but dropped the undersized-matrix bounds check\n" +
+        "(test_blas_v1 failed in CI: undersized input printed a\n" +
+        "result instead of aborting).\n" +
+        "\n" +
+        "Pinned here:\n" +
+        "- the shim applies to the current runtime header text and\n" +
+        "  installs the CBLAS call plus the bounds check;\n" +
+        "- the shim still applies when the runtime body gains extra\n" +
+        "  lines (body drift must not disable it again);\n" +
+        "- a missing definition raises ForgeError instead of\n" +
+        "  silently keeping the threaded implementation.\n" +
+        "\n" +
+        "Run: python3 tests/test_gatefixk_blas_shim_v1.py\n" +
+        "Exit 0 iff every case passes.\n" +
+        "\"\"\"\n" +
+        "import os\n" +
+        "import sys\n" +
+        "\n" +
+        "ROOT = sys.argv[1]\n" +
+        "sys.path.insert(0, ROOT)\n" +
+        "\n" +
+        "from forge_lang.compiler import _BLAS_MATMUL_SIG, _apply_blas_shim\n" +
+        "from forge_lang.errors import ForgeError\n" +
+        "\n" +
+        "FAILURES = []\n" +
+        "COUNT = [0]\n" +
+        "\n" +
+        "\n" +
+        "def check(name, cond, detail=\"\"):\n" +
+        "    COUNT[0] += 1\n" +
+        "    print(name + \"\\t\" + str(bool(cond)) + \"\\t\" + str(detail).replace(\"\\t\", \" \").replace(\"\\n\", \" \"), flush=True)\n" +
+        "    if not cond:\n" +
+        "        FAILURES.append(name)\n" +
+        "\n" +
+        "\n" +
+        "def main():\n" +
+        "    with open(os.path.join(ROOT, \"forge_lang\", \"runtime\", \"native.h\"),\n" +
+        "              encoding=\"utf-8\") as fh:\n" +
+        "        header = fh.read()\n" +
+        "    check(\"runtime defines forge_parallel_matmul once\",\n" +
+        "          header.count(_BLAS_MATMUL_SIG) == 1,\n" +
+        "          f\"count={header.count(_BLAS_MATMUL_SIG)}\")\n" +
+        "\n" +
+        "    out = _apply_blas_shim(header)\n" +
+        "    check(\"shim installs cblas_dgemm call\",\n" +
+        "          \"cblas_dgemm(101, 111, 111\" in out)\n" +
+        "    check(\"shim installs undersized bounds check\",\n" +
+        "          \"matrix smaller than n*n\" in out)\n" +
+        "    check(\"shim removes threaded matmul body\",\n" +
+        "          \"forge_mat_worker\" in out\n" +
+        "          and out.count(_BLAS_MATMUL_SIG) == 1\n" +
+        "          and \"pthread_create(&th[i], NULL, forge_mat_worker\"\n" +
+        "          not in out)\n" +
+        "\n" +
+        "    drifted = header.replace(\n" +
+        "        _BLAS_MATMUL_SIG,\n" +
+        "        _BLAS_MATMUL_SIG\n" +
+        "        + \"    /* future runtime line */\\n\"\n" +
+        "        + \"    forge_ever_spawned = 1;\\n\",\n" +
+        "        1)\n" +
+        "    out2 = _apply_blas_shim(drifted)\n" +
+        "    check(\"shim survives runtime body drift\",\n" +
+        "          \"cblas_dgemm(101, 111, 111\" in out2\n" +
+        "          and \"future runtime line\" not in out2)\n" +
+        "\n" +
+        "    try:\n" +
+        "        _apply_blas_shim(\"int main(void) { return 0; }\\n\")\n" +
+        "        check(\"missing definition raises\", False, \"no exception\")\n" +
+        "    except ForgeError as exc:\n" +
+        "        check(\"missing definition raises\",\n" +
+        "              \"forge_parallel_matmul\" in str(exc), str(exc))\n" +
+        "\n" +
+        "    check(\"probe completed\", True)\n" +
+        "    print(f\"probe-checks-total {COUNT[0]}\")\n" +
+        "    return 1 if FAILURES else 0\n" +
+        "\n" +
+        "\n" +
+        "if __name__ == \"__main__\":\n" +
+        "    raise SystemExit(main())\n",
+        "PASS: --blas shim applies by signature, fails loudly");
+}
+
+fn main() -> int {
+    if test_gatefixk_blas_shim_v1() {
+        return 0;
+    }
+    return 1;
+}

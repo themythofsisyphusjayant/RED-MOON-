@@ -16548,3 +16548,43 @@ fn mt_run_bespoke33(tag: str, mode: int, prog: str, expected: str, names: [str],
     let _c9: int = run_command_argv("rm", ["-rf", ctx.scratch]);
     return false;
 }
+
+// ---- Batch 34: the last test_*.py ----
+// gatefixk_blas_shim_v1 arrived after batch 33 was
+// prepared; it runs its adapted original as a scratch
+// probe (the batch 18/27/31/33 precedent) because its
+// check logic is the test: it imports the compiler's
+// BLAS shim and applies it to the runtime header text,
+// to a body-drifted copy, and to a header with no
+// definition. Every check is reported to and counted
+// by this harness, including a final probe-completed
+// check so a crashed probe cannot pass silently. The
+// original PASS/FAIL lines and final line are kept:
+// style 0 prints "PASS <name>" / "FAIL <name> <detail>",
+// and the finish below prints the original final line
+// (passed in as expected) or "FAIL: n case(s) failed".
+
+fn mt_run_bespoke34(tag: str, prog: str, expected: str) -> bool {
+    let env: [str] = mt_daily_env(tag);
+    let scratch_name: str = ".migtest-" + tag + "-" + mt_itoa(clock_micros());
+    let scratch: str = env[0] + "/tests/" + scratch_name;
+    let _mk: int = run_command_argv("mkdir", ["-p", scratch]);
+    let mut ctx: MtCtx = MtCtx { root: env[0], python: env[1], scratch: scratch, failures: [] };
+    let abs_root: str = mt_abs_root(ctx);
+    let scratch_abs: str = abs_root + "/tests/" + scratch_name;
+    let r: MtRes = mt_probe27(ctx, abs_root, scratch_abs, tag + "_probe.py", prog, [abs_root]);
+    ctx = mt_probe_checks27(ctx, r, 0);
+    // A probe that crashed before its probe-completed
+    // check (or printed nothing) must not pass: record
+    // the missing completion as a failure.
+    if !mt_contains(r.out, "probe completed\tTrue") {
+        ctx = mt_check18(ctx, 0, tag + " probe ran", tag + " probe ran", false, mt_trunc(r.err, 300));
+    }
+    if len(ctx.failures) > 0 {
+        println("FAIL: " + mt_itoa(len(ctx.failures)) + " case(s) failed");
+    } else {
+        println(expected);
+    }
+    let _clean: int = run_command_argv("rm", ["-rf", ctx.scratch]);
+    return len(ctx.failures) == 0;
+}

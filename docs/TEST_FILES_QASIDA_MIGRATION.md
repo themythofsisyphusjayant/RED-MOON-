@@ -1,4 +1,4 @@
-# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-33)
+# tests/test_*.py to tests/test_*.fg: Qasida test-file migration (batches 1-34)
 
 The largest safe batch of individual test files is
 now Qasida-only: 36 stdlib test files (4,904 Python
@@ -3537,6 +3537,43 @@ before each invocation, as the original did; the
 probe conversions keep their Python check logic as
 data in the `.fg` file, reported and counted by the
 harness; the environment skips above apply.
+
+## Batch 34
+
+The last `tests/test_*.py` file converts:
+test_gatefixk_blas_shim_v1.py (89 Python lines), which
+arrived after batch 33 was prepared, is deleted and
+replaced by `tests/test_gatefixk_blas_shim_v1.fg`
+(113 lines of data), run by the shared harness
+(`mt_run_bespoke34`). No Python launcher remains for
+this test, and no selective-runner or ci.yml change
+was needed (it is not named in ci.yml; the harness is
+already a core file, so extending it invalidates
+cached selective passes as intended). 0
+`tests/test_*.py` files remain.
+
+It runs its adapted original as a scratch probe (the
+batch 18/27/31/33 precedent) because its check logic
+is the test: it imports the compiler's BLAS shim and
+applies it to the current runtime header text, to a
+body-drifted copy, and to a header with no definition.
+Every check is reported to and counted by the harness,
+including a final probe-completed check so a crashed
+probe cannot pass silently; a probe that ends before
+that check is recorded as a failure. The original
+check names, order, PASS/FAIL lines and final line
+("PASS: --blas shim applies by signature, fails
+loudly", or "FAIL: n case(s) failed") are preserved.
+
+7 checks (6 original checks plus probe-completed).
+Verified: the Python original PASSes at the base
+head (6/6), and the converted test PASSes through
+the selective runner.
+
+Batch 34 limits, beyond the shared limits below:
+the probe conversion keeps its Python check logic as
+data in the `.fg` file, reported and counted by the
+harness.
 
 ## Limits
 

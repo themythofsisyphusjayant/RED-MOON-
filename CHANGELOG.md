@@ -8,6 +8,18 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- Test migration batch 34 (last test_*.py):
+  test_gatefixk_blas_shim_v1, which arrived after
+  batch 33 was prepared, is Qasida-only (89 Python
+  lines deleted, 113 lines of .fg data; 0
+  tests/test_*.py files remain), run by the shared
+  harness (`mt_run_bespoke34`; scratch probe, as the
+  shim check logic is the test, 7 checks including
+  probe-completed). The shim still applies to the
+  current runtime header, survives runtime body
+  drift, and raises on a missing definition, with
+  the original check names and final line.
+
 - Test migration batch 33 (final remainder): the last
   7 test_*.py files of the migration remainder
   (top500_batch1, async_batch_v1, systems_batch_y_v1,
@@ -50,7 +62,7 @@ without a major version bump (see docs/STABILITY.md).
   `test_library_day_20261222` gates on); each is split by
   a behaviour-preserving helper extraction, baseline
   unchanged. Own test:
-  `tests/test_gatefixk_blas_shim_v1.py`.
+  `tests/test_gatefixk_blas_shim_v1.fg`.
 
 - Perf: owned-string equality/copy and single-thread
   counters. Profile (frozen analyzer shape, 2M CSV rows,
