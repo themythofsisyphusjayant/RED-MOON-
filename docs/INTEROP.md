@@ -39,7 +39,7 @@ Pointers never cross as `int` — handle tables live in C.
 |---|--------|-----------|-------|
 | 283 | C++ | `extern "C"` shim over namespaced class + Itanium mangler | mangler subset: no templates/const/ref |
 | 284 | Python | embedded CPython (`libpython`), scalar/str results copied out | one interpreter, GIL held by caller thread |
-| 285 | WASM component | `forge_lang/wit_component.py` encodes component-type bytes, decoder validates | type encoding only; no canonical-ABI lift of a core module yet |
+| 285 | WASM component | `qasida wit-component` (forge_lang/tools_qasida/wit_component.fg) encodes component-type bytes, decoder validates | type encoding only; no canonical-ABI lift of a core module yet |
 | 286 | Node N-API | generated addon, arity/type checks, loaded by `node` | int/float args in v1 |
 | 287 | Java JNI | generated Java class + JNI shim (`Java_pkg_Class_method`) | no JDK in dev env: compile-checked vs stub `jni.h`; run needs a JDK |
 | 288 | Go | `//export` c-shared source + Qasida bindings | no Go toolchain in dev env: ABI proven via C stand-in; build needs Go |

@@ -59,13 +59,26 @@ fn main() -> int { return add(40, 2); }
 - **`--wit` requires `--target wasm`.** Passing it with another
   target fails instead of being silently ignored.
 
+## Component-type bytes
+
+`qasida wit-component encode prog.wit [-o prog.component.wasm]`
+encodes the world as component-model type bytes (preamble,
+type section, one function type per export, and a component
+type whose export declarations reference them; primitive
+types only in v1), and `qasida wit-component decode
+prog.component.wasm` validates such bytes and lists the
+exports. This is the interface contract as a binary; it is
+separate from the `--wit` build check above.
+
 ## What this is not
 
-This checks the interface contract; it does not emit a
-component-model binary. The generated module is still a core
-module (the backend writes core modules directly, with no
-component section and no canonical ABI lifting/lowering).
-Real component binaries need a component runtime to verify
-against, which is future work — the check here is deliberately
-scoped to what can be verified today: the interface matches
-the implementation, and the module runs.
+The `--wit` build check does not emit a component-model
+binary. The generated module is still a core module (the
+backend writes core modules directly, with no component
+section and no canonical ABI lifting/lowering), and
+`wit-component encode` does not lift that core module into
+a runnable component. Real component binaries need a
+component runtime to verify against, which is future work
+— the check here is deliberately scoped to what can be
+verified today: the interface matches the implementation,
+and the module runs.

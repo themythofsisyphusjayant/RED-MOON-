@@ -64,6 +64,10 @@ DEFERRED_COMMANDS = ("fmt", "doc", "lsp", "mcp", "graph", "verify", "repl", "pkg
                      # modelcheck.fg); dispatch routes to
                      # the thin Python launcher/handler.
                      "guide", "signatures", "modelcheck", "replay",
+                     # WIT component encoding is implemented in
+                     # Qasida (tools_qasida/wit_component.fg);
+                     # dispatch routes to the thin Python handler.
+                     "wit-component",
                      # Diagnostics slice (30 Dec 2026): explain
                      # is implemented in Qasida
                      # (tools_qasida/releasekit.fg); dispatch

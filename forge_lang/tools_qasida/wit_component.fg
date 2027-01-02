@@ -1,0 +1,1106 @@
+struct Toks {
+    kind: [str];
+    val: [str];
+    line: [int];
+    err: str;
+}
+
+struct World {
+    name: str;
+    err: str;
+    exp_name: [str];
+    exp_pstart: [int];
+    exp_pcount: [int];
+    exp_has_ret: [bool];
+    exp_ret_name: [str];
+    exp_ret_repr: [str];
+    exp_ret_nargs: [int];
+    p_name: [str];
+    p_type_name: [str];
+    p_type_repr: [str];
+    p_type_nargs: [int];
+    imp_name: [str];
+}
+
+struct Parser {
+    toks: Toks;
+    pos: int;
+    err: str;
+}
+
+struct TypeRes {
+    p: Parser;
+    name: str;
+    repr: str;
+    nargs: int;
+}
+
+struct IdentRes {
+    p: Parser;
+    value: str;
+}
+
+struct FuncRes {
+    p: Parser;
+    p_name: [str];
+    p_type_name: [str];
+    p_type_repr: [str];
+    p_type_nargs: [int];
+    has_ret: bool;
+    ret_name: str;
+    ret_repr: str;
+    ret_nargs: int;
+}
+
+struct EncRes {
+    data: [int];
+    err: str;
+}
+
+struct Reader {
+    data: [int];
+    pos: int;
+    err: str;
+}
+
+struct ByteRes {
+    r: Reader;
+    value: int;
+}
+
+struct LebRes {
+    r: Reader;
+    value: int;
+}
+
+struct NameRes {
+    r: Reader;
+    value: str;
+}
+
+struct DecRes {
+    lines: [str];
+    err: str;
+}
+
+fn itoa(n: int) -> str {
+    if n == 0 {
+        return "0";
+    }
+    let mut v: int = n;
+    let mut neg: bool = false;
+    if v < 0 {
+        neg = true;
+        v = 0 - v;
+    }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg {
+        out = "-" + out;
+    }
+    return out;
+}
+
+fn hex2(n: int) -> str {
+    let digits: str = "0123456789abcdef";
+    return substr(digits, n / 16 % 16, 1) + substr(digits, n % 16, 1);
+}
+
+fn py_repr_char(c: str) -> str {
+    if c == "'" {
+        return "\"'\"";
+    }
+    if c == "\\" {
+        return "'\\\\'";
+    }
+    let b: int = char_at(c, 0);
+    if b < 32 || b == 127 {
+        return "'\\x" + hex2(b) + "'";
+    }
+    return "'" + c + "'";
+}
+
+fn py_repr(s: str) -> str {
+    return "'" + s + "'";
+}
+
+fn valid_utf8(s: str) -> bool {
+    let mut i: int = 0;
+    while i < len(s) {
+        let b0: int = char_at(s, i);
+        if b0 < 128 {
+            i = i + 1;
+            continue;
+        }
+        let mut width: int = 0;
+        let mut cp: int = 0;
+        if b0 >= 194 && b0 < 224 {
+            width = 2;
+            cp = (b0 - 192) * 64;
+        } else if b0 >= 224 && b0 < 240 {
+            width = 3;
+            cp = (b0 - 224) * 4096;
+        } else if b0 >= 240 && b0 < 245 {
+            width = 4;
+            cp = (b0 - 240) * 262144;
+        } else {
+            return false;
+        }
+        if i + width > len(s) {
+            return false;
+        }
+        let mut j: int = 1;
+        while j < width {
+            let b: int = char_at(s, i + j);
+            if b < 128 || b >= 192 {
+                return false;
+            }
+            let mut shift: int = 1;
+            let mut k: int = j;
+            while k + 1 < width {
+                shift = shift * 64;
+                k = k + 1;
+            }
+            cp = cp + (b - 128) * shift;
+            j = j + 1;
+        }
+        if width == 2 && cp < 128 {
+            return false;
+        }
+        if width == 3 && cp < 2048 {
+            return false;
+        }
+        if width == 4 && (cp < 65536 || cp > 1114111) {
+            return false;
+        }
+        if cp >= 55296 && cp < 57344 {
+            return false;
+        }
+        i = i + width;
+    }
+    return true;
+}
+
+fn is_alpha(c: str) -> bool {
+    return c >= "a" && c <= "z" || c >= "A" && c <= "Z";
+}
+
+fn is_alnum(c: str) -> bool {
+    return is_alpha(c) || c >= "0" && c <= "9";
+}
+
+fn tokenize(text: str) -> Toks {
+    let mut t: Toks = Toks { kind: [], val: [], line: [], err: "" };
+    let mut i: int = 0;
+    let mut line: int = 1;
+    let n: int = len(text);
+    while i < n {
+        let c: str = substr(text, i, 1);
+        if c == "\n" {
+            line = line + 1;
+            i = i + 1;
+        } else if c == " " || c == "\t" || c == "\r" {
+            i = i + 1;
+        } else if substr(text, i, 2) == "//" {
+            while i < n && substr(text, i, 1) != "\n" {
+                i = i + 1;
+            }
+        } else if substr(text, i, 2) == "/*" {
+            let mut j: int = i + 2;
+            let mut found: bool = false;
+            while j + 1 < n {
+                if substr(text, j, 2) == "*/" {
+                    found = true;
+                    break;
+                }
+                j = j + 1;
+            }
+            if !found {
+                t.err = itoa(line) + ":0: unterminated " + "block comment in WIT file";
+                return t;
+            }
+            let mut k: int = i;
+            while k < j + 2 {
+                if substr(text, k, 1) == "\n" {
+                    line = line + 1;
+                }
+                k = k + 1;
+            }
+            i = j + 2;
+        } else if is_alpha(c) || c == "_" {
+            let mut j: int = i;
+            while j < n {
+                let d: str = substr(text, j, 1);
+                if is_alnum(d) || d == "_" || d == "-" {
+                    j = j + 1;
+                } else {
+                    break;
+                }
+            }
+            push(t.kind, "IDENT");
+            push(t.val, substr(text, i, j - i));
+            push(t.line, line);
+            i = j;
+        } else if substr(text, i, 2) == "->" {
+            push(t.kind, "ARROW");
+            push(t.val, "->");
+            push(t.line, line);
+            i = i + 2;
+        } else if c == ":" || c == ";" || c == "," || c == "(" || c == ")" || c == "<" || c == ">" || c == "{" || c == "}" {
+            push(t.kind, c);
+            push(t.val, c);
+            push(t.line, line);
+            i = i + 1;
+        } else {
+            t.err = itoa(line) + ":0: unexpected character " + py_repr_char(c) + " in WIT file";
+            return t;
+        }
+    }
+    push(t.kind, "EOF");
+    push(t.val, "");
+    push(t.line, line);
+    return t;
+}
+
+fn peek_kind(p: Parser) -> str {
+    return p.toks.kind[p.pos];
+}
+
+fn peek_val(p: Parser) -> str {
+    return p.toks.val[p.pos];
+}
+
+fn at_ident(p: Parser, value: str) -> bool {
+    return peek_kind(p) == "IDENT" && peek_val(p) == value;
+}
+
+fn expect(mut p: Parser, kind: str) -> Parser {
+    let got_kind: str = p.toks.kind[p.pos];
+    let got_val: str = p.toks.val[p.pos];
+    let got_line: int = p.toks.line[p.pos];
+    p.pos = p.pos + 1;
+    if got_kind != kind {
+        p.err = itoa(got_line) + ":0: expected " + py_repr(kind) + " in WIT file, got " + py_repr(got_val);
+    }
+    return p;
+}
+
+fn expect_ident(mut p: Parser, what: str) -> IdentRes {
+    let got_kind: str = p.toks.kind[p.pos];
+    let got_val: str = p.toks.val[p.pos];
+    let got_line: int = p.toks.line[p.pos];
+    p.pos = p.pos + 1;
+    if got_kind != "IDENT" {
+        p.err = itoa(got_line) + ":0: expected " + what + " in WIT file, got " + py_repr(got_val);
+        return IdentRes { p: p, value: "" };
+    }
+    return IdentRes { p: p, value: got_val };
+}
+
+fn parse_type(mut p: Parser) -> TypeRes {
+    let first: IdentRes = expect_ident(p, "a type");
+    p = first.p;
+    if p.err != "" {
+        return TypeRes { p: p, name: "", repr: "", nargs: 0 };
+    }
+    let name: str = first.value;
+    if peek_kind(p) != "<" {
+        return TypeRes { p: p, name: name, repr: name, nargs: 0 };
+    }
+    p.pos = p.pos + 1;
+    let mut repr: str = name + "<";
+    let mut nargs: int = 0;
+    let mut arg: TypeRes = parse_type(p);
+    p = arg.p;
+    if p.err != "" {
+        return TypeRes { p: p, name: "", repr: "", nargs: 0 };
+    }
+    repr = repr + arg.repr;
+    nargs = nargs + 1;
+    while peek_kind(p) == "," {
+        p.pos = p.pos + 1;
+        arg = parse_type(p);
+        p = arg.p;
+        if p.err != "" {
+            return TypeRes { p: p, name: "", repr: "", nargs: 0 };
+        }
+        repr = repr + ", " + arg.repr;
+        nargs = nargs + 1;
+    }
+    p = expect(p, ">");
+    if p.err != "" {
+        return TypeRes { p: p, name: "", repr: "", nargs: 0 };
+    }
+    return TypeRes { p: p, name: name, repr: repr + ">", nargs: nargs };
+}
+
+fn func_fail(mut p: Parser) -> FuncRes {
+    return FuncRes { p: p, p_name: [], p_type_name: [], p_type_repr: [], p_type_nargs: [], has_ret: false, ret_name: "", ret_repr: "", ret_nargs: 0 };
+}
+
+fn parse_func(mut p: Parser) -> FuncRes {
+    let kw: IdentRes = expect_ident(p, "func");
+    p = kw.p;
+    if p.err != "" {
+        return func_fail(p);
+    }
+    p = expect(p, "(");
+    if p.err != "" {
+        return func_fail(p);
+    }
+    let mut out: FuncRes = func_fail(p);
+    while peek_kind(p) != ")" {
+        let pname: IdentRes = expect_ident(p, "a parameter name");
+        p = pname.p;
+        if p.err != "" {
+            return func_fail(p);
+        }
+        p = expect(p, ":");
+        if p.err != "" {
+            return func_fail(p);
+        }
+        let ptype: TypeRes = parse_type(p);
+        p = ptype.p;
+        if p.err != "" {
+            return func_fail(p);
+        }
+        push(out.p_name, pname.value);
+        push(out.p_type_name, ptype.name);
+        push(out.p_type_repr, ptype.repr);
+        push(out.p_type_nargs, ptype.nargs);
+        if peek_kind(p) == "," {
+            p.pos = p.pos + 1;
+            if peek_kind(p) == ")" {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    p = expect(p, ")");
+    if p.err != "" {
+        return func_fail(p);
+    }
+    if peek_kind(p) == "ARROW" {
+        p.pos = p.pos + 1;
+        let ret: TypeRes = parse_type(p);
+        p = ret.p;
+        if p.err != "" {
+            return func_fail(p);
+        }
+        out.has_ret = true;
+        out.ret_name = ret.name;
+        out.ret_repr = ret.repr;
+        out.ret_nargs = ret.nargs;
+    }
+    out.p = p;
+    return out;
+}
+
+fn parse_world(text: str) -> World {
+    let mut w: World = World { name: "", err: "", exp_name: [], exp_pstart: [], exp_pcount: [], exp_has_ret: [], exp_ret_name: [], exp_ret_repr: [], exp_ret_nargs: [], p_name: [], p_type_name: [], p_type_repr: [], p_type_nargs: [], imp_name: [] };
+    let mut toks: Toks = tokenize(text);
+    if toks.err != "" {
+        w.err = toks.err;
+        return w;
+    }
+    let mut p: Parser = Parser { toks: toks, pos: 0, err: "" };
+    let mut have_world: bool = false;
+    while peek_kind(p) != "EOF" {
+        if at_ident(p, "package") {
+            p.pos = p.pos + 1;
+            let pkg: IdentRes = expect_ident(p, "a package name");
+            p = pkg.p;
+            if p.err != "" {
+                w.err = p.err;
+                return w;
+            }
+            if peek_kind(p) == ":" {
+                p.pos = p.pos + 1;
+                let pkg2: IdentRes = expect_ident(p, "a package name");
+                p = pkg2.p;
+                if p.err != "" {
+                    w.err = p.err;
+                    return w;
+                }
+            }
+            p = expect(p, ";");
+            if p.err != "" {
+                w.err = p.err;
+                return w;
+            }
+        } else if at_ident(p, "world") {
+            let wline: int = p.toks.line[p.pos];
+            p.pos = p.pos + 1;
+            if have_world {
+                w.err = itoa(wline) + ":0: only one " + "world is supported in a WIT file";
+                return w;
+            }
+            let wname: IdentRes = expect_ident(p, "a world name");
+            p = wname.p;
+            if p.err != "" {
+                w.err = p.err;
+                return w;
+            }
+            p = expect(p, "{");
+            if p.err != "" {
+                w.err = p.err;
+                return w;
+            }
+            while peek_kind(p) != "}" {
+                if peek_kind(p) == "EOF" {
+                    w.err = itoa(p.toks.line[p.pos]) + ":0: unterminated world in " + "WIT file";
+                    return w;
+                }
+                if at_ident(p, "export") || at_ident(p, "import") {
+                    let kind: str = peek_val(p);
+                    let kline: int = p.toks.line[p.pos];
+                    p.pos = p.pos + 1;
+                    let fname: IdentRes = expect_ident(p, "an export/import name");
+                    p = fname.p;
+                    if p.err != "" {
+                        w.err = p.err;
+                        return w;
+                    }
+                    p = expect(p, ":");
+                    if p.err != "" {
+                        w.err = p.err;
+                        return w;
+                    }
+                    if !at_ident(p, "func") {
+                        w.err = itoa(kline) + ":0: only func " + "exports/imports are " + "supported in WIT worlds; " + kind + " " + py_repr(fname.value) + " is not a func (interface " + "references are not " + "supported)";
+                        return w;
+                    }
+                    let fr: FuncRes = parse_func(p);
+                    p = fr.p;
+                    if p.err != "" {
+                        w.err = p.err;
+                        return w;
+                    }
+                    p = expect(p, ";");
+                    if p.err != "" {
+                        w.err = p.err;
+                        return w;
+                    }
+                    if kind == "import" {
+                        push(w.imp_name, fname.value);
+                    } else {
+                        push(w.exp_name, fname.value);
+                        push(w.exp_pstart, len(w.p_name));
+                        push(w.exp_pcount, len(fr.p_name));
+                        push(w.exp_has_ret, fr.has_ret);
+                        push(w.exp_ret_name, fr.ret_name);
+                        push(w.exp_ret_repr, fr.ret_repr);
+                        push(w.exp_ret_nargs, fr.ret_nargs);
+                        let mut pi: int = 0;
+                        while pi < len(fr.p_name) {
+                            push(w.p_name, fr.p_name[pi]);
+                            push(w.p_type_name, fr.p_type_name[pi]);
+                            push(w.p_type_repr, fr.p_type_repr[pi]);
+                            push(w.p_type_nargs, fr.p_type_nargs[pi]);
+                            pi = pi + 1;
+                        }
+                    }
+                } else {
+                    let bad_val: str = peek_val(p);
+                    let bad_line: int = p.toks.line[p.pos];
+                    p.pos = p.pos + 1;
+                    w.err = itoa(bad_line) + ":0: unexpected " + py_repr(bad_val) + " in world; only " + "export/import func " + "declarations are supported";
+                    return w;
+                }
+            }
+            p = expect(p, "}");
+            if p.err != "" {
+                w.err = p.err;
+                return w;
+            }
+            w.name = wname.value;
+            have_world = true;
+        } else if at_ident(p, "interface") || at_ident(p, "type") || at_ident(p, "use") {
+            let bad_val: str = peek_val(p);
+            let bad_line: int = p.toks.line[p.pos];
+            p.pos = p.pos + 1;
+            w.err = itoa(bad_line) + ":0: " + bad_val + " declarations are not supported " + "in WIT files here; only package + " + "one world with func " + "exports/imports are";
+            return w;
+        } else {
+            let bad_val: str = peek_val(p);
+            let bad_line: int = p.toks.line[p.pos];
+            p.pos = p.pos + 1;
+            w.err = itoa(bad_line) + ":0: unexpected " + py_repr(bad_val) + " in WIT file";
+            return w;
+        }
+    }
+    if !have_world {
+        w.err = "no world declaration found in WIT file";
+        return w;
+    }
+    return w;
+}
+
+fn prim_code(name: str) -> int {
+    if name == "bool" {
+        return 127;
+    }
+    if name == "s8" {
+        return 126;
+    }
+    if name == "u8" {
+        return 125;
+    }
+    if name == "s16" {
+        return 124;
+    }
+    if name == "u16" {
+        return 123;
+    }
+    if name == "s32" {
+        return 122;
+    }
+    if name == "u32" {
+        return 121;
+    }
+    if name == "s64" {
+        return 120;
+    }
+    if name == "u64" {
+        return 119;
+    }
+    if name == "f32" {
+        return 118;
+    }
+    if name == "f64" {
+        return 117;
+    }
+    if name == "char" {
+        return 116;
+    }
+    if name == "string" {
+        return 115;
+    }
+    return -1;
+}
+
+fn prim_name(code: int) -> str {
+    if code == 127 {
+        return "bool";
+    }
+    if code == 126 {
+        return "s8";
+    }
+    if code == 125 {
+        return "u8";
+    }
+    if code == 124 {
+        return "s16";
+    }
+    if code == 123 {
+        return "u16";
+    }
+    if code == 122 {
+        return "s32";
+    }
+    if code == 121 {
+        return "u32";
+    }
+    if code == 120 {
+        return "s64";
+    }
+    if code == 119 {
+        return "u64";
+    }
+    if code == 118 {
+        return "f32";
+    }
+    if code == 117 {
+        return "f64";
+    }
+    if code == 116 {
+        return "char";
+    }
+    if code == 115 {
+        return "string";
+    }
+    return "";
+}
+
+fn push_leb(mut out: [int], n0: int) -> [int] {
+    let mut n: int = n0;
+    while true {
+        let b: int = n & 127;
+        n = n >> 7;
+        if n != 0 {
+            push(out, b | 128);
+        } else {
+            push(out, b);
+            return out;
+        }
+    }
+    return out;
+}
+
+fn push_name(mut out: [int], s: str) -> [int] {
+    out = push_leb(out, len(s));
+    let mut i: int = 0;
+    while i < len(s) {
+        push(out, char_at(s, i));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn valtype_err(repr: str, fn_name: str) -> str {
+    return "component encoding: type " + repr + " in '" + fn_name + "' is not a primitive " + "component type (list/option/result/record " + "encoding is not in v1)";
+}
+
+fn encode_world(w: World) -> EncRes {
+    if len(w.imp_name) > 0 {
+        return EncRes { data: [], err: "component encoding: world imports " + "are not in v1 (first import: " + w.imp_name[0] + ")" };
+    }
+    let mut body: [int] = [];
+    body = push_leb(body, len(w.exp_name) + 1);
+    let mut fi: int = 0;
+    while fi < len(w.exp_name) {
+        push(body, 64);
+        body = push_leb(body, w.exp_pcount[fi]);
+        let mut pi: int = 0;
+        while pi < w.exp_pcount[fi] {
+            let idx: int = w.exp_pstart[fi] + pi;
+            body = push_name(body, w.p_name[idx]);
+            let code: int = prim_code(w.p_type_name[idx]);
+            if code < 0 || w.p_type_nargs[idx] != 0 {
+                return EncRes { data: [], err: valtype_err(w.p_type_repr[idx], w.exp_name[fi]) };
+            }
+            push(body, code);
+            pi = pi + 1;
+        }
+        if !w.exp_has_ret[fi] {
+            push(body, 1);
+            push(body, 0);
+        } else {
+            let rcode: int = prim_code(w.exp_ret_name[fi]);
+            if rcode < 0 || w.exp_ret_nargs[fi] != 0 {
+                return EncRes { data: [], err: valtype_err(w.exp_ret_repr[fi], w.exp_name[fi]) };
+            }
+            push(body, 0);
+            push(body, rcode);
+        }
+        fi = fi + 1;
+    }
+    push(body, 65);
+    body = push_leb(body, len(w.exp_name));
+    let mut di: int = 0;
+    while di < len(w.exp_name) {
+        push(body, 4);
+        body = push_name(body, w.exp_name[di]);
+        push(body, 1);
+        body = push_leb(body, di);
+        di = di + 1;
+    }
+    let mut out: [int] = [0, 97, 115, 109, 13, 0, 1, 0, 7];
+    out = push_leb(out, len(body));
+    let mut bi: int = 0;
+    while bi < len(body) {
+        push(out, body[bi]);
+        bi = bi + 1;
+    }
+    return EncRes { data: out, err: "" };
+}
+
+fn read_byte(mut r: Reader) -> ByteRes {
+    if r.pos >= len(r.data) {
+        r.err = "component decode: unexpected end";
+        return ByteRes { r: r, value: 0 };
+    }
+    let b: int = r.data[r.pos];
+    r.pos = r.pos + 1;
+    return ByteRes { r: r, value: b };
+}
+
+fn read_leb(mut r: Reader) -> LebRes {
+    let mut result: int = 0;
+    let mut shift: int = 0;
+    while true {
+        let br: ByteRes = read_byte(r);
+        r = br.r;
+        if r.err != "" {
+            return LebRes { r: r, value: 0 };
+        }
+        result = result | (br.value & 127) << shift;
+        if (br.value & 128) == 0 {
+            return LebRes { r: r, value: result };
+        }
+        shift = shift + 7;
+        if shift > 35 {
+            r.err = "component decode: LEB too long";
+            return LebRes { r: r, value: 0 };
+        }
+    }
+    return LebRes { r: r, value: result };
+}
+
+fn byte_ctrl() -> str {
+    return "\t\n\r";
+}
+
+fn byte_ascii() -> str {
+    return " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+}
+
+fn byte_cont() -> str {
+    return " ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿";
+}
+
+fn byte_lead2() -> str {
+    return "ÀĀŀƀǀȀɀʀˀ̀̀΀πЀрҀӀԀՀր׀؀ـڀۀ܀݀ހ߀";
+}
+
+fn byte_lead3() -> str {
+    return "ࠀက 　䀀倀怀瀀耀退ꀀ뀀쀀퀀";
+}
+
+fn byte_lead4() -> str {
+    return "𐀀񀀀򀀀󀀀􀀀";
+}
+
+fn byte_str(b: int) -> str {
+    if b >= 1 && b < 32 {
+        return substr(byte_ctrl(), b - 1, 1);
+    }
+    if b >= 32 && b < 127 {
+        return substr(byte_ascii(), b - 32, 1);
+    }
+    if b == 127 {
+        return substr(byte_ctrl(), 31, 1);
+    }
+    if b >= 128 && b < 192 {
+        return substr(byte_cont(), (b - 128) * 2 + 1, 1);
+    }
+    if b >= 194 && b < 224 {
+        return substr(byte_lead2(), (b - 194) * 2, 1);
+    }
+    if b >= 224 && b < 240 {
+        return substr(byte_lead3(), (b - 224) * 3, 1);
+    }
+    if b >= 240 && b < 245 {
+        return substr(byte_lead4(), (b - 240) * 4, 1);
+    }
+    return "";
+}
+
+fn valid_utf8_bytes(data: [int], start: int, n: int) -> bool {
+    let mut i: int = 0;
+    while i < n {
+        let b0: int = data[start + i];
+        if b0 < 128 {
+            i = i + 1;
+            continue;
+        }
+        let mut width: int = 0;
+        let mut cp: int = 0;
+        if b0 >= 194 && b0 < 224 {
+            width = 2;
+            cp = (b0 - 192) * 64;
+        } else if b0 >= 224 && b0 < 240 {
+            width = 3;
+            cp = (b0 - 224) * 4096;
+        } else if b0 >= 240 && b0 < 245 {
+            width = 4;
+            cp = (b0 - 240) * 262144;
+        } else {
+            return false;
+        }
+        if i + width > n {
+            return false;
+        }
+        let mut j: int = 1;
+        while j < width {
+            let b: int = data[start + i + j];
+            if b < 128 || b >= 192 {
+                return false;
+            }
+            let mut shift: int = 1;
+            let mut k: int = j;
+            while k + 1 < width {
+                shift = shift * 64;
+                k = k + 1;
+            }
+            cp = cp + (b - 128) * shift;
+            j = j + 1;
+        }
+        if width == 2 && cp < 128 {
+            return false;
+        }
+        if width == 3 && cp < 2048 {
+            return false;
+        }
+        if width == 4 && (cp < 65536 || cp > 1114111) {
+            return false;
+        }
+        if cp >= 55296 && cp < 57344 {
+            return false;
+        }
+        i = i + width;
+    }
+    return true;
+}
+
+fn read_name(mut r: Reader) -> NameRes {
+    let lr: LebRes = read_leb(r);
+    r = lr.r;
+    if r.err != "" {
+        return NameRes { r: r, value: "" };
+    }
+    if r.pos + lr.value > len(r.data) {
+        r.err = "component decode: truncated name";
+        return NameRes { r: r, value: "" };
+    }
+    let mut s: str = "";
+    let mut i: int = 0;
+    while i < lr.value {
+        s = s + byte_str(r.data[r.pos + i]);
+        i = i + 1;
+    }
+    if !valid_utf8_bytes(r.data, r.pos, lr.value) {
+        r.err = "component decode: invalid UTF-8 " + "in name";
+        return NameRes { r: r, value: "" };
+    }
+    r.pos = r.pos + lr.value;
+    return NameRes { r: r, value: s };
+}
+
+fn decode_component(mut data: [int]) -> DecRes {
+    let preamble: [int] = [0, 97, 115, 109, 13, 0, 1, 0];
+    let mut bad_pre: bool = len(data) < 8;
+    let mut ci: int = 0;
+    while ci < 8 && ci < len(data) {
+        if data[ci] != preamble[ci] {
+            bad_pre = true;
+        }
+        ci = ci + 1;
+    }
+    if bad_pre {
+        return DecRes { lines: [], err: "component decode: bad preamble " + "(not a component binary)" };
+    }
+    let mut ft_params: [str] = [];
+    let mut ft_ret: [str] = [];
+    let mut lines: [str] = [];
+    let mut r: Reader = Reader { data: data, pos: 8, err: "" };
+    while r.pos < len(data) {
+        let idr: ByteRes = read_byte(r);
+        r = idr.r;
+        let section_id: int = idr.value;
+        let sr: LebRes = read_leb(r);
+        r = sr.r;
+        if r.err != "" {
+            return DecRes { lines: [], err: r.err };
+        }
+        let end: int = r.pos + sr.value;
+        if end > len(data) {
+            return DecRes { lines: [], err: "component decode: section " + "overruns file" };
+        }
+        if section_id != 7 {
+            return DecRes { lines: [], err: "component decode: unsupported " + "section " + itoa(section_id) };
+        }
+        let cr: LebRes = read_leb(r);
+        r = cr.r;
+        if r.err != "" {
+            return DecRes { lines: [], err: r.err };
+        }
+        let mut di: int = 0;
+        while di < cr.value {
+            let tr: ByteRes = read_byte(r);
+            r = tr.r;
+            if r.err != "" {
+                return DecRes { lines: [], err: r.err };
+            }
+            if tr.value == 64 {
+                let pr: LebRes = read_leb(r);
+                r = pr.r;
+                if r.err != "" {
+                    return DecRes { lines: [], err: r.err };
+                }
+                let mut params: str = "";
+                let mut pi: int = 0;
+                while pi < pr.value {
+                    let nr: NameRes = read_name(r);
+                    r = nr.r;
+                    if r.err != "" {
+                        return DecRes { lines: [], err: r.err };
+                    }
+                    let vr: ByteRes = read_byte(r);
+                    r = vr.r;
+                    if r.err != "" {
+                        return DecRes { lines: [], err: r.err };
+                    }
+                    let tname: str = prim_name(vr.value);
+                    if tname == "" {
+                        return DecRes { lines: [], err: "component decode: " + "unknown valtype 0x" + hex2(vr.value) };
+                    }
+                    if pi > 0 {
+                        params = params + ", ";
+                    }
+                    params = params + nr.value + ": " + tname;
+                    pi = pi + 1;
+                }
+                let rr: ByteRes = read_byte(r);
+                r = rr.r;
+                if r.err != "" {
+                    return DecRes { lines: [], err: r.err };
+                }
+                let mut ret: str = "";
+                if rr.value == 0 {
+                    let vr2: ByteRes = read_byte(r);
+                    r = vr2.r;
+                    if r.err != "" {
+                        return DecRes { lines: [], err: r.err };
+                    }
+                    ret = prim_name(vr2.value);
+                    if ret == "" {
+                        return DecRes { lines: [], err: "component decode: " + "unknown valtype 0x" + hex2(vr2.value) };
+                    }
+                } else if rr.value == 1 {
+                    let nr2: LebRes = read_leb(r);
+                    r = nr2.r;
+                    if r.err != "" {
+                        return DecRes { lines: [], err: r.err };
+                    }
+                    if nr2.value != 0 {
+                        return DecRes { lines: [], err: "component decode: " + "named results not " + "in v1" };
+                    }
+                } else {
+                    return DecRes { lines: [], err: "component decode: bad " + "result tag 0x" + hex2(rr.value) };
+                }
+                push(ft_params, params);
+                push(ft_ret, ret);
+            } else if tr.value == 65 {
+                let dr: LebRes = read_leb(r);
+                r = dr.r;
+                if r.err != "" {
+                    return DecRes { lines: [], err: r.err };
+                }
+                let mut ei: int = 0;
+                while ei < dr.value {
+                    let dcl: ByteRes = read_byte(r);
+                    r = dcl.r;
+                    if r.err != "" {
+                        return DecRes { lines: [], err: r.err };
+                    }
+                    if dcl.value != 4 {
+                        return DecRes { lines: [], err: "component decode: " + "unsupported compdecl " + "0x" + hex2(dcl.value) };
+                    }
+                    let nr3: NameRes = read_name(r);
+                    r = nr3.r;
+                    if r.err != "" {
+                        return DecRes { lines: [], err: r.err };
+                    }
+                    let sor: ByteRes = read_byte(r);
+                    r = sor.r;
+                    if r.err != "" {
+                        return DecRes { lines: [], err: r.err };
+                    }
+                    if sor.value != 1 {
+                        return DecRes { lines: [], err: "component decode: " + "unsupported sort 0x" + hex2(sor.value) };
+                    }
+                    let tir: LebRes = read_leb(r);
+                    r = tir.r;
+                    if r.err != "" {
+                        return DecRes { lines: [], err: r.err };
+                    }
+                    if tir.value >= len(ft_params) {
+                        return DecRes { lines: [], err: "component decode: " + "export typeidx out " + "of range" };
+                    }
+                    let mut line: str = "export " + nr3.value + "(" + ft_params[tir.value] + ")";
+                    if ft_ret[tir.value] != "" {
+                        line = line + " -> " + ft_ret[tir.value];
+                    }
+                    push(lines, line);
+                    ei = ei + 1;
+                }
+            } else {
+                return DecRes { lines: [], err: "component decode: " + "unsupported deftype 0x" + hex2(tr.value) };
+            }
+            di = di + 1;
+        }
+        if r.pos != end {
+            return DecRes { lines: [], err: "component decode: section " + "size mismatch" };
+        }
+    }
+    return DecRes { lines: lines, err: "" };
+}
+
+fn input_error(path: str) -> int {
+    if is_dir(path) {
+        eprintln("qasida: error: [Errno 21] Is a " + "directory: '" + path + "'");
+        return 1;
+    }
+    if !file_exists(path) {
+        eprintln("qasida: error: file not found: " + path);
+        return 1;
+    }
+    return 0;
+}
+
+fn do_encode(path: str, out_path: str) -> int {
+    let bad_input: int = input_error(path);
+    if bad_input != 0 {
+        return bad_input;
+    }
+    let text: str = read_file(path);
+    if !valid_utf8(text) {
+        eprintln("qasida: error: invalid UTF-8 in " + path);
+        return 1;
+    }
+    let w: World = parse_world(text);
+    if w.err != "" {
+        eprintln("qasida: error: " + w.err);
+        return 1;
+    }
+    let enc: EncRes = encode_world(w);
+    if enc.err != "" {
+        eprintln("qasida: error: " + enc.err);
+        return 1;
+    }
+    if is_dir(out_path) {
+        eprintln("qasida: error: [Errno 21] Is a " + "directory: '" + out_path + "'");
+        return 1;
+    }
+    if !write_bytes(out_path, enc.data) {
+        eprintln("qasida: error: cannot write " + out_path);
+        return 1;
+    }
+    println("component: " + out_path + " size=" + itoa(len(enc.data)));
+    return 0;
+}
+
+fn do_decode(path: str) -> int {
+    let bad_input: int = input_error(path);
+    if bad_input != 0 {
+        return bad_input;
+    }
+    let dec: DecRes = decode_component(read_bytes(path));
+    if dec.err != "" {
+        eprintln("qasida: error: " + dec.err);
+        return 1;
+    }
+    let mut i: int = 0;
+    while i < len(dec.lines) {
+        println(dec.lines[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) == 3 && argv[0] == "encode" {
+        return do_encode(argv[1], argv[2]);
+    }
+    if len(argv) == 2 && argv[0] == "decode" {
+        return do_decode(argv[1]);
+    }
+    eprintln("qasida: wit-component needs encode " + "FILE.wit OUT or decode FILE");
+    return 1;
+}

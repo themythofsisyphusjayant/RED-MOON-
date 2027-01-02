@@ -30,7 +30,9 @@
 // manifest + symbol checker (#292), bit-exact float
 // helpers (#293), callback lifetime registry (#295),
 // dlopen handle table (#296). WASM component encoding
-// (#285) lives in forge_lang/wit_component.py.
+// (#285) lives in
+// forge_lang/tools_qasida/wit_component.fg
+// (qasida wit-component).
 //
 // The Python side (tools/interop.py) is only a
 // launcher (the named Python exception): it builds
@@ -1592,7 +1594,9 @@ fn usage_doc() -> str {
         + "bindings (#290), Objective-C shim (#291), stable ABI manifest\n"
         + "+ symbol checker (#292), bit-exact float helpers (#293),\n"
         + "callback lifetime registry (#295), dlopen handle table (#296).\n"
-        + "WASM component encoding (#285) lives in forge_lang/wit_component.py.\n"
+        + "WASM component encoding (#285) lives in "
+        + "forge_lang/tools_qasida/wit_component.fg "
+        + "(qasida wit-component).\n"
         + "\n"
         + "Usage:\n"
         + "  python3 tools/interop.py demo <name> <outdir>\n"

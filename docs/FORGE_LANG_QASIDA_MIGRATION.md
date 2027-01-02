@@ -87,7 +87,7 @@ CLI-only tool modules.
 | `releasekit.py` | 181 | cli leaf — DELETED slice 4 | tools_qasida/releasekit.fg (slice 4) | cli |
 | `tuples.py` | 192 | compiler core/helper | — | checker, checker_call, codegen, codegen_expr, codegen_rv,... |
 | `sandbox.py` | 210 | cli leaf | — | cli, compiler |
-| `wit_component.py` | 217 | cli leaf | — | - |
+| `wit_component.py` | 217 | cli leaf — DELETED slice 6 | tools_qasida/wit_component.fg (slice 6) | - |
 | `bootstrap_launcher.py` | 219 | infra (thin exception) | — | daemon, guide, lint, pkg, registry_server, selective_test... |
 | `readonly.py` | 228 | compiler core/helper | — | checker, checker_call, checker_common, checker_stmt, code... |
 | `stackusage.py` | 228 | cli leaf | — | cli |
@@ -101,7 +101,7 @@ CLI-only tool modules.
 | `verify.py` | 342 | cli leaf | — | cli |
 | `refine.py` | 345 | compiler core/helper | — | checker, cli |
 | `untrusted.py` | 349 | cli leaf | — | cli |
-| `wit.py` | 362 | cli leaf | — | compiler, wit_component |
+| `wit.py` | 362 | cli leaf | — | compiler |
 | `dispatch.py` | 409 | infra (thin exception) | — | launcher |
 | `fat_strings.py` | 410 | cli leaf | — | cli |
 | `smt.py` | 544 | compiler core/helper | — | verify |
@@ -442,6 +442,79 @@ for.
   builds and caches the Qasida program, like
   guide/lint/replay/seal/modelcheck/releasekit.
 
+## Slice 6: wit_component.py deleted (217 lines)
+
+`forge_lang/wit_component.py` was the next leaf: no
+compiler imports and no CLI consumer at all — its
+only consumer was the interop test pinning its Python
+API (`encode_wit_text` / `decode_component_type`)
+directly. It imported `wit.py`'s parser, so the
+Qasida implementation carries the `parse_wit` subset
+(tokenizer plus package/world/export/import/func
+grammar) alongside the component-type encoder and
+the validating decoder.
+
+- New `forge_lang/tools_qasida/wit_component.fg` is
+  the implementation behind the new
+  `qasida wit-component encode FILE.wit [-o OUT]` /
+  `qasida wit-component decode FILE` subcommand (the
+  forwarding surface the audit called for; the
+  deleted module had no CLI of its own, so no
+  existing surface changed). Encode writes the
+  component-type bytes (preamble, type section,
+  functype/comptype/export declarations, primitive
+  valtypes) and prints `component: OUT size=N`;
+  decode validates and lists one
+  `export name(params) -> ret` line per export.
+  Encoded bytes and every error message match the
+  Python implementation exactly, including the
+  `wit.py` parse errors with their `line:0:` prefix
+  and the decoder's rejection order.
+- `_cmd_wit_component` in `forge_lang/cli.py` only
+  forwards argv (and the default output path:
+  `.wit` replaced by `.component.wasm`) through the
+  shared bootstrap launcher; dispatch routes the
+  subcommand to that handler.
+- `forge_lang/wit_component.py` is deleted. Net
+  Python: 172 fewer lines in `forge_lang/` (217
+  deleted, cli.py 41 added for the subparser and
+  handler, dispatch.py 4 added); 73 modules, 55,352
+  lines remain.
+- `tests/test_wit_component_qasida_v1.fg` pins the
+  exact pre-migration behaviour: encoded bytes for
+  the demo world, the empty world, every primitive
+  type, and hyphenated names with comments; decode
+  stdout; the default output path; the dispatch
+  route; encode errors (imports, non-primitive
+  types, the WIT parse error shapes); decode errors
+  (preamble, section, deftype, valtype, result tag,
+  compdecl, sort, typeidx, size mismatch, truncated
+  name, LEB, invalid UTF-8 name); missing file,
+  directory input/output, non-UTF-8 input,
+  unwritable output, and argparse usage errors. The
+  interop test's component case now pins
+  encode/decode/reject through the CLI instead of
+  importing the deleted module. During the slice the
+  CLI was also compared against the Python API on 41
+  encode and 76 decode cases (including random
+  single-byte mutations): identical bytes, stdout,
+  stderr, and exit codes.
+- Limits: identifiers are ASCII (the Python
+  tokenizer accepted Unicode letters via
+  `str.isalpha`); a non-UTF-8 `.wit` file and a
+  non-UTF-8 name inside a component binary print one
+  stderr line (`qasida: error: invalid UTF-8 in
+  ...` / `component decode: invalid UTF-8 in name`)
+  and exit 1 instead of a decode traceback; strings
+  may not contain NUL (the runtime's strings are C
+  strings), so a NUL byte in a decoded name is
+  dropped. Scope is unchanged: component-type
+  encoding and validation only, no canonical-ABI
+  lift of a core module. First `qasida
+  wit-component` run builds and caches the Qasida
+  program, like guide/lint/replay/seal/modelcheck/
+  releasekit/signatures.
+
 ## Next candidates, with blockers
 
 In leaf order (CLI-only importers, smallest first):
@@ -458,11 +531,19 @@ In leaf order (CLI-only importers, smallest first):
   in-process (compile/check/graph per request), so each
   needs a hosted-compiler subprocess protocol first —
   the daemon's cold-check delegation is the precedent.
-- `wit_component.py` (217): the next candidate. WIT
-  component encoding behind `--wit` builds; portable
-  as a tool program once the build path forwards to
-  it. `wit.py` (362, WIT parsing, imported by compiler
-  and wit_component) follows it.
+- `wit.py` (362): the next candidate, now blocked
+  on the build path. Its parser half already exists
+  in Qasida (`tools_qasida/wit_component.fg`, slice
+  6), but `compiler.py` imports `parse_wit` /
+  `check_world` in-process for `--wit` builds, so
+  deleting it needs the build path to forward the
+  world check to a hosted/tool subprocess (the
+  daemon's cold-check delegation is the precedent)
+  or a hosted-compiler WIT surface. `capdiff.py`,
+  `repl.py`, and `stackusage.py` are blocked the
+  same way: each drives the Python compiler
+  in-process and needs that hosted subprocess
+  protocol first.
 - Compiler core and helpers (checker, codegen, parser,
   expand, infer, loopproof, lexer, pretty, diagnostics,
   effects, contracts, generators, and the small

@@ -8,6 +8,29 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- forge_lang Qasida migration slice 6: WASM
+  component-type encoding for WIT worlds is Qasida.
+  `forge_lang/wit_component.py` (217 lines) is
+  deleted; `forge_lang/tools_qasida/wit_component.fg`
+  is the implementation behind the new
+  `qasida wit-component encode FILE.wit [-o OUT]` /
+  `qasida wit-component decode FILE` subcommand,
+  forwarded by the thin CLI handler through the
+  shared bootstrap launcher (guide/lint/daemon/
+  replay/seal/modelcheck/releasekit/signatures
+  pattern). The deleted module had no CLI surface
+  (its only consumer was the interop test), so no
+  existing surface changed; encoded bytes and error
+  messages match the Python implementation exactly,
+  including the WIT parse errors. Own test
+  `tests/test_wit_component_qasida_v1.fg` pins the
+  exact pre-migration bytes, decode output, and
+  error paths (a non-UTF-8 input or component name
+  now prints one stderr line and exits 1 instead of
+  a traceback; identifiers are ASCII). Scope is
+  unchanged: component-type encoding and validation
+  only, no canonical-ABI lift of a core module.
+
 - forge_lang Qasida migration slice 5: machine-readable
   stdlib signatures are Qasida.
   `forge_lang/signatures.py` (145 lines) is deleted;

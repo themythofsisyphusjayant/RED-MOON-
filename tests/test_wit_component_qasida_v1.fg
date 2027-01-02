@@ -1,0 +1,261 @@
+struct Res {
+    rc: int;
+    out: str;
+    err: str;
+}
+
+fn itoa(n: int) -> str {
+    if n == 0 {
+        return "0";
+    }
+    let mut v: int = n;
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    return out;
+}
+
+fn hex_of(data: [int]) -> str {
+    let digits: str = "0123456789abcdef";
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(data) {
+        out = out + substr(digits, data[i] / 16, 1) + substr(digits, data[i] % 16, 1);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn run_cli(scratch: str, tag: str, argv: str) -> Res {
+    let out_path: str = scratch + "/" + tag + ".out";
+    let err_path: str = scratch + "/" + tag + ".err";
+    let rc: int = run_command("python3 forge.py --python " + argv + " > " + out_path + " 2> " + err_path);
+    return Res { rc: rc, out: read_file(out_path), err: read_file(err_path) };
+}
+
+fn run_dispatch(scratch: str, tag: str, argv: str) -> Res {
+    let out_path: str = scratch + "/" + tag + ".out";
+    let err_path: str = scratch + "/" + tag + ".err";
+    let rc: int = run_command("python3 forge.py " + argv + " > " + out_path + " 2> " + err_path);
+    return Res { rc: rc, out: read_file(out_path), err: read_file(err_path) };
+}
+
+fn check(name: str, cond: bool, detail: str) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name + ": " + detail);
+    return 1;
+}
+
+fn test_wit_component_qasida_v1() -> bool {
+    let scratch: str = "/tmp/qasida_witcomp_test_" + itoa(clock_micros());
+    let _mk: int = run_command("mkdir -p " + scratch);
+    let mut fails: int = 0;
+    let demo_wit: str = scratch + "/demo.wit";
+    let _w1: bool = write_file(demo_wit, "package qasida:demo;\nworld demo {\n" + "    export add: func(a: s64, b: s64)" + " -> s64;\n" + "    export greet: func(name: string)" + " -> string;\n" + "    export shout: func(msg: string);\n" + "    export ratio: func(x: f64)" + " -> f64;\n}\n");
+    let demo_out: str = scratch + "/demo.wasm";
+    let r1: Res = run_cli(scratch, "enc", "wit-component encode " + demo_wit + " -o " + demo_out);
+    fails = fails + check("encode demo exact", r1.rc == 0 && r1.err == "" && r1.out == "component: " + demo_out + " size=83\n" && hex_of(read_bytes(demo_out)) == "0061736d0d000100074905400201617801627800784001046e616d657300734001036d736773010040010178750075410404036164640100040567726565740101040573686f757401020405726174696f0103", r1.out + r1.err + hex_of(read_bytes(demo_out)));
+    let r2: Res = run_cli(scratch, "dec", "wit-component decode " + demo_out);
+    fails = fails + check("decode demo exact", r2.rc == 0 && r2.err == "" && r2.out == "export add(a: s64, b: s64)" + " -> s64\n" + "export greet(name: string)" + " -> string\n" + "export shout(msg: string)\n" + "export ratio(x: f64) -> f64\n", r2.out + r2.err);
+    let r2b: Res = run_dispatch(scratch, "dispatch", "wit-component decode " + demo_out);
+    fails = fails + check("dispatch route identical", r2b.rc == 0 && r2b.out == r2.out, r2b.err);
+    let r3: Res = run_cli(scratch, "default", "wit-component encode " + demo_wit);
+    fails = fails + check("default output path", r3.rc == 0 && r3.out == "component: " + scratch + "/demo.component.wasm size=83\n" && hex_of(read_bytes(scratch + "/demo.component.wasm")) == "0061736d0d000100074905400201617801627800784001046e616d657300734001036d736773010040010178750075410404036164640100040567726565740101040573686f757401020405726174696f0103", r3.out + r3.err);
+    let empty_wit: str = scratch + "/empty.wit";
+    let _w2: bool = write_file(empty_wit, "world w {}");
+    let empty_out: str = scratch + "/empty.wasm";
+    let r4: Res = run_cli(scratch, "empty", "wit-component encode " + empty_wit + " -o " + empty_out);
+    fails = fails + check("empty world exact", r4.rc == 0 && hex_of(read_bytes(empty_out)) == "0061736d0d0001000703014100", r4.out + r4.err);
+    let r4b: Res = run_cli(scratch, "emptydec", "wit-component decode " + empty_out);
+    fails = fails + check("empty decode no lines", r4b.rc == 0 && r4b.out == "" && r4b.err == "", r4b.out + r4b.err);
+    let prim_wit: str = scratch + "/prim.wit";
+    let _w3: bool = write_file(prim_wit, "world w { export f: func(a: bool, b: s8," + " c: u8, d: s16, e: u16, g: s32," + " h: u32, i: s64, j: u64, k: f32," + " l: f64, m: char, n: string)" + " -> bool; }");
+    let prim_out: str = scratch + "/prim.wasm";
+    let r5: Res = run_cli(scratch, "prim", "wit-component encode " + prim_wit + " -o " + prim_out);
+    fails = fails + check("all primitives exact", r5.rc == 0 && hex_of(read_bytes(prim_out)) == "0061736d0d000100073302400d01617f01627e01637d01647c01657b01677a016879016978016a77016b76016c75016d74016e73007f41010401660100", r5.out + r5.err + hex_of(read_bytes(prim_out)));
+    let r5b: Res = run_cli(scratch, "primdec", "wit-component decode " + prim_out);
+    fails = fails + check("all primitives decode", r5b.rc == 0 && r5b.out == "export f(a: bool, b: s8, c: u8," + " d: s16, e: u16, g: s32, h: u32," + " i: s64, j: u64, k: f32, l: f64," + " m: char, n: string) -> bool\n", r5b.out + r5b.err);
+    let hy_wit: str = scratch + "/hyphen.wit";
+    let _w4: bool = write_file(hy_wit, "// comment\n/* block\n*/ world my-world {" + " export my-func: func(my-arg: s64,)" + " -> s64; }");
+    let hy_out: str = scratch + "/hyphen.wasm";
+    let r6: Res = run_cli(scratch, "hyphen", "wit-component encode " + hy_wit + " -o " + hy_out);
+    fails = fails + check("hyphen/comments exact", r6.rc == 0 && hex_of(read_bytes(hy_out)) == "0061736d0d000100071a024001066d792d617267780078410104076d792d66756e630100", r6.out + r6.err + hex_of(read_bytes(hy_out)));
+    let ew0: str = scratch + "/err0.wit";
+    let _we0: bool = write_file(ew0, "world w { import f: func(); }");
+    let re0: Res = run_cli(scratch, "err0", "wit-component encode " + ew0 + " -o " + scratch + "/err0.wasm");
+    fails = fails + check("encode error imports", re0.rc == 1 && re0.out == "" && re0.err == "qasida: error: component encoding: world imports are not in v1 (first import: f)\n" && !file_exists(scratch + "/err0.wasm"), re0.out + re0.err);
+    let ew1: str = scratch + "/err1.wit";
+    let _we1: bool = write_file(ew1, "world w { export f: func(x: list<s64>); }");
+    let re1: Res = run_cli(scratch, "err1", "wit-component encode " + ew1 + " -o " + scratch + "/err1.wasm");
+    fails = fails + check("encode error list type", re1.rc == 1 && re1.out == "" && re1.err == "qasida: error: component encoding: type list<s64> in 'f' is not a primitive component type (list/option/result/record encoding is not in v1)\n" && !file_exists(scratch + "/err1.wasm"), re1.out + re1.err);
+    let ew2: str = scratch + "/err2.wit";
+    let _we2: bool = write_file(ew2, "world w { export f: func(x: banana); }");
+    let re2: Res = run_cli(scratch, "err2", "wit-component encode " + ew2 + " -o " + scratch + "/err2.wasm");
+    fails = fails + check("encode error unknown type", re2.rc == 1 && re2.out == "" && re2.err == "qasida: error: component encoding: type banana in 'f' is not a primitive component type (list/option/result/record encoding is not in v1)\n" && !file_exists(scratch + "/err2.wasm"), re2.out + re2.err);
+    let ew3: str = scratch + "/err3.wit";
+    let _we3: bool = write_file(ew3, "world w { export f: func(x: result<s64, string>); }");
+    let re3: Res = run_cli(scratch, "err3", "wit-component encode " + ew3 + " -o " + scratch + "/err3.wasm");
+    fails = fails + check("encode error result type", re3.rc == 1 && re3.out == "" && re3.err == "qasida: error: component encoding: type result<s64, string> in 'f' is not a primitive component type (list/option/result/record encoding is not in v1)\n" && !file_exists(scratch + "/err3.wasm"), re3.out + re3.err);
+    let ew4: str = scratch + "/err4.wit";
+    let _we4: bool = write_file(ew4, "world w { export f: func() -> option<s64>; }");
+    let re4: Res = run_cli(scratch, "err4", "wit-component encode " + ew4 + " -o " + scratch + "/err4.wasm");
+    fails = fails + check("encode error option return", re4.rc == 1 && re4.out == "" && re4.err == "qasida: error: component encoding: type option<s64> in 'f' is not a primitive component type (list/option/result/record encoding is not in v1)\n" && !file_exists(scratch + "/err4.wasm"), re4.out + re4.err);
+    let ew5: str = scratch + "/err5.wit";
+    let _we5: bool = write_file(ew5, "");
+    let re5: Res = run_cli(scratch, "err5", "wit-component encode " + ew5 + " -o " + scratch + "/err5.wasm");
+    fails = fails + check("encode error no world", re5.rc == 1 && re5.out == "" && re5.err == "qasida: error: no world declaration found in WIT file\n" && !file_exists(scratch + "/err5.wasm"), re5.out + re5.err);
+    let ew6: str = scratch + "/err6.wit";
+    let _we6: bool = write_file(ew6, "world w { export f: func(x: s64) @ }");
+    let re6: Res = run_cli(scratch, "err6", "wit-component encode " + ew6 + " -o " + scratch + "/err6.wasm");
+    fails = fails + check("encode error bad char", re6.rc == 1 && re6.out == "" && re6.err == "qasida: error: 1:0: unexpected character '@' in WIT file\n" && !file_exists(scratch + "/err6.wasm"), re6.out + re6.err);
+    let ew7: str = scratch + "/err7.wit";
+    let _we7: bool = write_file(ew7, "interface i {}");
+    let re7: Res = run_cli(scratch, "err7", "wit-component encode " + ew7 + " -o " + scratch + "/err7.wasm");
+    fails = fails + check("encode error interface", re7.rc == 1 && re7.out == "" && re7.err == "qasida: error: 1:0: interface declarations are not supported in WIT files here; only package + one world with func exports/imports are\n" && !file_exists(scratch + "/err7.wasm"), re7.out + re7.err);
+    let ew8: str = scratch + "/err8.wit";
+    let _we8: bool = write_file(ew8, "world a {} world b {}");
+    let re8: Res = run_cli(scratch, "err8", "wit-component encode " + ew8 + " -o " + scratch + "/err8.wasm");
+    fails = fails + check("encode error two worlds", re8.rc == 1 && re8.out == "" && re8.err == "qasida: error: 1:0: only one world is supported in a WIT file\n" && !file_exists(scratch + "/err8.wasm"), re8.out + re8.err);
+    let ew9: str = scratch + "/err9.wit";
+    let _we9: bool = write_file(ew9, "world w {");
+    let re9: Res = run_cli(scratch, "err9", "wit-component encode " + ew9 + " -o " + scratch + "/err9.wasm");
+    fails = fails + check("encode error unterminated world", re9.rc == 1 && re9.out == "" && re9.err == "qasida: error: 1:0: unterminated world in WIT file\n" && !file_exists(scratch + "/err9.wasm"), re9.out + re9.err);
+    let ew10: str = scratch + "/err10.wit";
+    let _we10: bool = write_file(ew10, "banana");
+    let re10: Res = run_cli(scratch, "err10", "wit-component encode " + ew10 + " -o " + scratch + "/err10.wasm");
+    fails = fails + check("encode error unexpected", re10.rc == 1 && re10.out == "" && re10.err == "qasida: error: 1:0: unexpected 'banana' in WIT file\n" && !file_exists(scratch + "/err10.wasm"), re10.out + re10.err);
+    let ew11: str = scratch + "/err11.wit";
+    let _we11: bool = write_file(ew11, "world w { export x: some-iface; }");
+    let re11: Res = run_cli(scratch, "err11", "wit-component encode " + ew11 + " -o " + scratch + "/err11.wasm");
+    fails = fails + check("encode error non-func export", re11.rc == 1 && re11.out == "" && re11.err == "qasida: error: 1:0: only func exports/imports are supported in WIT worlds; export 'x' is not a func (interface references are not supported)\n" && !file_exists(scratch + "/err11.wasm"), re11.out + re11.err);
+    let ew12: str = scratch + "/err12.wit";
+    let _we12: bool = write_file(ew12, "/* x");
+    let re12: Res = run_cli(scratch, "err12", "wit-component encode " + ew12 + " -o " + scratch + "/err12.wasm");
+    fails = fails + check("encode error unterminated comment", re12.rc == 1 && re12.out == "" && re12.err == "qasida: error: 1:0: unterminated block comment in WIT file\n" && !file_exists(scratch + "/err12.wasm"), re12.out + re12.err);
+    let ew13: str = scratch + "/err13.wit";
+    let _we13: bool = write_file(ew13, "world w { export f: func() }");
+    let re13: Res = run_cli(scratch, "err13", "wit-component encode " + ew13 + " -o " + scratch + "/err13.wasm");
+    fails = fails + check("encode error expected semi", re13.rc == 1 && re13.out == "" && re13.err == "qasida: error: 1:0: expected ';' in WIT file, got '}'\n" && !file_exists(scratch + "/err13.wasm"), re13.out + re13.err);
+    let ew14: str = scratch + "/err14.wit";
+    let _we14: bool = write_file(ew14, "package ;");
+    let re14: Res = run_cli(scratch, "err14", "wit-component encode " + ew14 + " -o " + scratch + "/err14.wasm");
+    fails = fails + check("encode error expected ident", re14.rc == 1 && re14.out == "" && re14.err == "qasida: error: 1:0: expected a package name in WIT file, got ';'\n" && !file_exists(scratch + "/err14.wasm"), re14.out + re14.err);
+    let ew15: str = scratch + "/err15.wit";
+    let _we15: bool = write_file(ew15, "world w { foo f: func(); }");
+    let re15: Res = run_cli(scratch, "err15", "wit-component encode " + ew15 + " -o " + scratch + "/err15.wasm");
+    fails = fails + check("encode error bad world item", re15.rc == 1 && re15.out == "" && re15.err == "qasida: error: 1:0: unexpected 'foo' in world; only export/import func declarations are supported\n" && !file_exists(scratch + "/err15.wasm"), re15.out + re15.err);
+    let ew16: str = scratch + "/err16.wit";
+    let _we16: bool = write_file(ew16, "world w { export f: func(); } extra");
+    let re16: Res = run_cli(scratch, "err16", "wit-component encode " + ew16 + " -o " + scratch + "/err16.wasm");
+    fails = fails + check("encode error trailing junk", re16.rc == 1 && re16.out == "" && re16.err == "qasida: error: 1:0: unexpected 'extra' in WIT file\n" && !file_exists(scratch + "/err16.wasm"), re16.out + re16.err);
+    let ew17: str = scratch + "/err17.wit";
+    let _we17: bool = write_file(ew17, "\n\nworld w {\n export f: func(x: list<s64>);\n}");
+    let re17: Res = run_cli(scratch, "err17", "wit-component encode " + ew17 + " -o " + scratch + "/err17.wasm");
+    fails = fails + check("encode error line numbers", re17.rc == 1 && re17.out == "" && re17.err == "qasida: error: component encoding: type list<s64> in 'f' is not a primitive component type (list/option/result/record encoding is not in v1)\n" && !file_exists(scratch + "/err17.wasm"), re17.out + re17.err);
+    let dw0: str = scratch + "/dec0.wasm";
+    let _wd0: bool = write_bytes(dw0, [1, 97, 115, 109, 13, 0, 1, 0]);
+    let rd0: Res = run_cli(scratch, "dec0", "wit-component decode " + dw0);
+    fails = fails + check("decode error bad preamble", rd0.rc == 1 && rd0.out == "" && rd0.err == "qasida: error: component decode: bad preamble (not a component binary)\n", rd0.out + rd0.err);
+    let dw1: str = scratch + "/dec1.wasm";
+    let empty_bytes: [int] = [];
+    let _wd1: bool = write_bytes(dw1, empty_bytes);
+    let rd1: Res = run_cli(scratch, "dec1", "wit-component decode " + dw1);
+    fails = fails + check("decode error empty file", rd1.rc == 1 && rd1.out == "" && rd1.err == "qasida: error: component decode: bad preamble (not a component binary)\n", rd1.out + rd1.err);
+    let dw2: str = scratch + "/dec2.wasm";
+    let _wd2: bool = write_bytes(dw2, [0, 97, 115, 109, 13, 0, 1, 0, 7, 255, 255, 3, 1]);
+    let rd2: Res = run_cli(scratch, "dec2", "wit-component decode " + dw2);
+    fails = fails + check("decode error section overruns", rd2.rc == 1 && rd2.out == "" && rd2.err == "qasida: error: component decode: section overruns file\n", rd2.out + rd2.err);
+    let dw3: str = scratch + "/dec3.wasm";
+    let _wd3: bool = write_bytes(dw3, [0, 97, 115, 109, 13, 0, 1, 0, 9, 0]);
+    let rd3: Res = run_cli(scratch, "dec3", "wit-component decode " + dw3);
+    fails = fails + check("decode error unsupported section", rd3.rc == 1 && rd3.out == "" && rd3.err == "qasida: error: component decode: unsupported section 9\n", rd3.out + rd3.err);
+    let dw4: str = scratch + "/dec4.wasm";
+    let _wd4: bool = write_bytes(dw4, [0, 97, 115, 109, 13, 0, 1, 0, 7, 2, 1, 66]);
+    let rd4: Res = run_cli(scratch, "dec4", "wit-component decode " + dw4);
+    fails = fails + check("decode error unsupported deftype", rd4.rc == 1 && rd4.out == "" && rd4.err == "qasida: error: component decode: unsupported deftype 0x42\n", rd4.out + rd4.err);
+    let dw5: str = scratch + "/dec5.wasm";
+    let _wd5: bool = write_bytes(dw5, [0, 97, 115, 109, 13, 0, 1, 0, 7, 8, 1, 64, 1, 1, 97, 0, 1, 0]);
+    let rd5: Res = run_cli(scratch, "dec5", "wit-component decode " + dw5);
+    fails = fails + check("decode error unknown valtype", rd5.rc == 1 && rd5.out == "" && rd5.err == "qasida: error: component decode: unknown valtype 0x00\n", rd5.out + rd5.err);
+    let dw6: str = scratch + "/dec6.wasm";
+    let _wd6: bool = write_bytes(dw6, [0, 97, 115, 109, 13, 0, 1, 0, 7, 5, 1, 64, 0, 1, 2]);
+    let rd6: Res = run_cli(scratch, "dec6", "wit-component decode " + dw6);
+    fails = fails + check("decode error named results", rd6.rc == 1 && rd6.out == "" && rd6.err == "qasida: error: component decode: named results not in v1\n", rd6.out + rd6.err);
+    let dw7: str = scratch + "/dec7.wasm";
+    let _wd7: bool = write_bytes(dw7, [0, 97, 115, 109, 13, 0, 1, 0, 7, 4, 1, 64, 0, 9]);
+    let rd7: Res = run_cli(scratch, "dec7", "wit-component decode " + dw7);
+    fails = fails + check("decode error bad result tag", rd7.rc == 1 && rd7.out == "" && rd7.err == "qasida: error: component decode: bad result tag 0x09\n", rd7.out + rd7.err);
+    let dw8: str = scratch + "/dec8.wasm";
+    let _wd8: bool = write_bytes(dw8, [0, 97, 115, 109, 13, 0, 1, 0, 7, 4, 1, 65, 1, 5]);
+    let rd8: Res = run_cli(scratch, "dec8", "wit-component decode " + dw8);
+    fails = fails + check("decode error unsupported compdecl", rd8.rc == 1 && rd8.out == "" && rd8.err == "qasida: error: component decode: unsupported compdecl 0x05\n", rd8.out + rd8.err);
+    let dw9: str = scratch + "/dec9.wasm";
+    let _wd9: bool = write_bytes(dw9, [0, 97, 115, 109, 13, 0, 1, 0, 7, 8, 1, 65, 1, 4, 1, 102, 2, 0]);
+    let rd9: Res = run_cli(scratch, "dec9", "wit-component decode " + dw9);
+    fails = fails + check("decode error unsupported sort", rd9.rc == 1 && rd9.out == "" && rd9.err == "qasida: error: component decode: unsupported sort 0x02\n", rd9.out + rd9.err);
+    let dw10: str = scratch + "/dec10.wasm";
+    let _wd10: bool = write_bytes(dw10, [0, 97, 115, 109, 13, 0, 1, 0, 7, 8, 1, 65, 1, 4, 1, 102, 1, 0]);
+    let rd10: Res = run_cli(scratch, "dec10", "wit-component decode " + dw10);
+    fails = fails + check("decode error typeidx range", rd10.rc == 1 && rd10.out == "" && rd10.err == "qasida: error: component decode: export typeidx out of range\n", rd10.out + rd10.err);
+    let dw11: str = scratch + "/dec11.wasm";
+    let _wd11: bool = write_bytes(dw11, [0, 97, 115, 109, 13, 0, 1, 0, 7, 4, 1, 65, 0, 0]);
+    let rd11: Res = run_cli(scratch, "dec11", "wit-component decode " + dw11);
+    fails = fails + check("decode error size mismatch", rd11.rc == 1 && rd11.out == "" && rd11.err == "qasida: error: component decode: section size mismatch\n", rd11.out + rd11.err);
+    let dw12: str = scratch + "/dec12.wasm";
+    let _wd12: bool = write_bytes(dw12, [0, 97, 115, 109, 13, 0, 1, 0, 7, 5, 1, 64, 1, 5, 97]);
+    let rd12: Res = run_cli(scratch, "dec12", "wit-component decode " + dw12);
+    fails = fails + check("decode error truncated name", rd12.rc == 1 && rd12.out == "" && rd12.err == "qasida: error: component decode: truncated name\n", rd12.out + rd12.err);
+    let dw13: str = scratch + "/dec13.wasm";
+    let _wd13: bool = write_bytes(dw13, [0, 97, 115, 109, 13, 0, 1, 0, 7, 128, 128, 128, 128, 128, 128, 1]);
+    let rd13: Res = run_cli(scratch, "dec13", "wit-component decode " + dw13);
+    fails = fails + check("decode error leb too long", rd13.rc == 1 && rd13.out == "" && rd13.err == "qasida: error: component decode: LEB too long\n", rd13.out + rd13.err);
+    let dw14: str = scratch + "/dec14.wasm";
+    let _wd14: bool = write_bytes(dw14, [0, 97, 115, 109, 13, 0, 1, 0, 7, 8, 1, 64, 1, 1, 255, 120, 1, 0]);
+    let rd14: Res = run_cli(scratch, "dec14", "wit-component decode " + dw14);
+    fails = fails + check("decode error invalid utf8 name", rd14.rc == 1 && rd14.out == "" && rd14.err == "qasida: error: component decode: invalid UTF-8 in name\n", rd14.out + rd14.err);
+    let dw15: str = scratch + "/dec15.wasm";
+    let _wd15: bool = write_bytes(dw15, [0, 97, 115, 109, 13, 0, 1, 0, 0]);
+    let rd15: Res = run_cli(scratch, "dec15", "wit-component decode " + dw15);
+    fails = fails + check("decode error unexpected end", rd15.rc == 1 && rd15.out == "" && rd15.err == "qasida: error: component decode: unexpected end\n", rd15.out + rd15.err);
+    let dw16: str = scratch + "/dec16.wasm";
+    let _wd16: bool = write_bytes(dw16, [0, 97, 115, 109, 13, 0, 1, 0, 7]);
+    let rd16: Res = run_cli(scratch, "dec16", "wit-component decode " + dw16);
+    fails = fails + check("decode error truncated section", rd16.rc == 1 && rd16.out == "" && rd16.err == "qasida: error: component decode: unexpected end\n", rd16.out + rd16.err);
+    let rm1: Res = run_cli(scratch, "missing", "wit-component encode " + scratch + "/nope.wit -o " + scratch + "/nope.wasm");
+    fails = fails + check("missing input", rm1.rc == 1 && rm1.out == "" && rm1.err == "qasida: error: file not " + "found: " + scratch + "/nope.wit\n", rm1.out + rm1.err);
+    let rm2: Res = run_cli(scratch, "dirin", "wit-component decode " + scratch);
+    fails = fails + check("directory input", rm2.rc == 1 && rm2.out == "" && rm2.err == "qasida: error: [Errno 21] " + "Is a directory: '" + scratch + "'\n", rm2.out + rm2.err);
+    let rm3: Res = run_cli(scratch, "dirout", "wit-component encode " + demo_wit + " -o " + scratch);
+    fails = fails + check("directory output", rm3.rc == 1 && rm3.out == "" && rm3.err == "qasida: error: [Errno 21] " + "Is a directory: '" + scratch + "'\n", rm3.out + rm3.err);
+    let bad_utf: str = scratch + "/badutf.wit";
+    let _wb: bool = write_bytes(bad_utf, [119, 255, 10]);
+    let rm4: Res = run_cli(scratch, "badutf", "wit-component encode " + bad_utf + " -o " + scratch + "/badutf.wasm");
+    fails = fails + check("non-utf8 input", rm4.rc == 1 && rm4.out == "" && rm4.err == "qasida: error: invalid " + "UTF-8 in " + bad_utf + "\n", rm4.out + rm4.err);
+    let rm5: Res = run_cli(scratch, "nowrite", "wit-component encode " + demo_wit + " -o " + scratch + "/no-dir/out.wasm");
+    fails = fails + check("unwritable output", rm5.rc == 1 && rm5.out == "" && rm5.err == "qasida: error: cannot " + "write " + scratch + "/no-dir/out.wasm\n", rm5.out + rm5.err);
+    let ru1: Res = run_cli(scratch, "usage1", "wit-component");
+    fails = fails + check("usage missing args", ru1.rc == 2 && ru1.out == "" && ru1.err == "usage: qasida wit-component" + " [-h] [-o OUTPUT] {encode,decode}" + " file\nqasida wit-component: error:" + " the following arguments are" + " required: action, file\n", ru1.out + ru1.err);
+    let ru2: Res = run_cli(scratch, "usage2", "wit-component bogus x");
+    fails = fails + check("usage bad action", ru2.rc == 2 && ru2.out == "" && ru2.err == "usage: qasida wit-component" + " [-h] [-o OUTPUT] {encode,decode}" + " file\nqasida wit-component: error:" + " argument action: invalid choice:" + " 'bogus' (choose from 'encode'," + " 'decode')\n", ru2.out + ru2.err);
+    fails = fails + check("python module deleted", !file_exists("forge_lang/wit_component.py"), "forge_lang/wit_component.py still exists");
+    fails = fails + check("qasida implementation present", file_exists("forge_lang/tools_qasida/wit_component.fg"), "forge_lang/tools_qasida/wit_component.fg missing");
+    let _rm: int = run_command("rm -rf " + scratch);
+    if fails == 0 {
+        println("test_wit_component_qasida_v1: all passed");
+        return true;
+    }
+    println("test_wit_component_qasida_v1: failures above");
+    return false;
+}
+
+fn main() -> int {
+    if test_wit_component_qasida_v1() {
+        return 0;
+    }
+    return 1;
+}

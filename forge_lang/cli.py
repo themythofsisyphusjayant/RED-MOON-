@@ -221,6 +221,19 @@ def main(argv=None):
     p.add_argument("--make", nargs=5, type=int, default=None,
                    metavar=("SEED", "COUNT", "LO", "HI", "MINIMAL"),
                    help="print a replay token for a failing run")
+    # WASM component-type encoding for a WIT world, in Qasida
+    # (tools_qasida/wit_component.fg).
+    p = sub.add_parser("wit-component",
+                       help="encode a WIT world as component-type "
+                            "bytes, or decode/validate them")
+    p.add_argument("action", choices=["encode", "decode"],
+                   help="encode a .wit file, or decode a component "
+                        "binary and list its exports")
+    p.add_argument("file", help="WIT world file (encode) or "
+                                "component binary (decode)")
+    p.add_argument("-o", "--output", default=None,
+                   help="encode output path (default: FILE with "
+                        ".wit replaced by .component.wasm)")
     p = sub.add_parser(
         "test",
         help="run the test suite (full suite by default; "
@@ -1078,6 +1091,33 @@ def _cmd_replay(args):
     return subprocess.run(cmd, check=False).returncode
 
 
+def _cmd_wit_component(args):
+    # The implementation is Qasida
+    # (tools_qasida/wit_component.fg); this handler only
+    # forwards argv through the shared bootstrap
+    # launcher, as guide/lint/daemon/replay/seal/
+    # modelcheck/releasekit/signatures do. The old
+    # forge_lang/wit_component.py is deleted (forge_lang
+    # Qasida migration slice 6).
+    from forge_lang.bootstrap_launcher import cached_binary, raise_stack
+    try:
+        binary = cached_binary("wit_component")
+    except OSError as e:
+        print(f"qasida wit-component: {e}", file=sys.stderr)
+        return 1
+    if args.action == "encode":
+        out = args.output
+        if out is None:
+            out = args.file[:-4] + ".component.wasm" \
+                if args.file.endswith(".wit") \
+                else args.file + ".component.wasm"
+        cmd = [binary, "encode", args.file, out]
+    else:
+        cmd = [binary, "decode", args.file]
+    raise_stack()
+    return subprocess.run(cmd, check=False).returncode
+
+
 _CMD_HANDLERS = {
     "fmt": _cmd_fmt,
     "doc": _cmd_doc,
@@ -1096,6 +1136,7 @@ _CMD_HANDLERS = {
     "signatures": _cmd_signatures,
     "modelcheck": _cmd_modelcheck,
     "replay": _cmd_replay,
+    "wit-component": _cmd_wit_component,
     "emit": _cmd_emit,
     "stack": _cmd_stack,
     "emit-big32": _cmd_emit_big32,

@@ -73,6 +73,7 @@ jobs:
           python3 forge.py test tests/test_modelcheck_qasida_v1.fg --no-cache --timeout 3600
           python3 forge.py test tests/test_releasekit_qasida_v1.fg --no-cache --timeout 3600
           python3 forge.py test tests/test_signatures_qasida_v1.fg --no-cache --timeout 3600
+          python3 forge.py test tests/test_wit_component_qasida_v1.fg --no-cache --timeout 3600
           python3 examples/flagship_agent_sandbox_demo.py
       - name: Bootstrap parity (Python vs hosted emit)
         env:
