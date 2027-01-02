@@ -8,6 +8,23 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- forge_lang Qasida migration slice 2: the artifact
+  seal is Qasida. `forge_lang/seal.py` (88 lines) is
+  deleted; `forge_lang/tools_qasida/seal.fg` is the
+  implementation behind `qasida check --seal` /
+  `--verify-seal`, forwarded by the thin CLI handler
+  through the shared bootstrap launcher
+  (guide/lint/daemon/replay pattern), and dispatch now
+  routes the two flags to that handler (they previously
+  routed to the hosted checker, which rejects them, so
+  the seal was reachable only via `--python`). Own test
+  `tests/test_seal_qasida_v1.fg` pins the exact
+  pre-migration seal/verify output, `.seal` bytes,
+  tamper and ELF W^X verdicts (32/64-bit, both endians),
+  and error paths (a truncated ELF now prints one
+  stderr line and exits 1 instead of a traceback). The
+  HMAC `--sign-key` paths stay in releasekit, untouched.
+
 - forge_lang Qasida migration slice 1: replay tokens are
   Qasida. `forge_lang/replay_token.py` (41 lines) is
   deleted; `forge_lang/tools_qasida/replay.fg` is the

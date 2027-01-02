@@ -139,9 +139,12 @@ def _decide_core_token(cmd, argv, i):
     if cmd == "check" and (tok == "--capability-diff"
                            or tok.startswith("--capability-diff=")):
         return ("python", "--capability-diff (deferred in hosted)"), i + 1
-    # S2 untrusted gate is Python-only (hosted deferred).
-    if cmd == "check" and tok == "--untrusted":
-        return ("python", "--untrusted (deferred in hosted)"), i + 1
+    # S2 untrusted gate is Python-only (hosted deferred);
+    # seal/verify-seal are Qasida (tools_qasida/seal.fg)
+    # behind the CLI handler. Hosted rejects all three.
+    if cmd == "check" and tok in ("--untrusted", "--seal",
+                                  "--verify-seal"):
+        return ("python", f"{tok} (deferred in hosted)"), i + 1
     if tok == "--mode" or tok.startswith("--mode="):
         val, nxt = _mode_value(argv, i)
         if val == "fast" and cmd != "check":

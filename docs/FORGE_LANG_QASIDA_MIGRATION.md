@@ -67,7 +67,7 @@ CLI-only tool modules.
 | `capdiff.py` | 70 | cli leaf | — | cli |
 | `embedding.py` | 79 | compiler core/helper | — | checker |
 | `ranges.py` | 88 | compiler core/helper | — | codegen_rv, codegen_wasm |
-| `seal.py` | 88 | cli leaf | — | cli |
+| `seal.py` | 88 | cli leaf — DELETED slice 2 | tools_qasida/seal.fg (slice 2) | cli |
 | `user_tests.py` | 89 | launcher (done) | tools_qasida/user_tests.fg | cli |
 | `modelcheck.py` | 97 | cli leaf | — | cli |
 | `never.py` | 102 | compiler core/helper | — | codegen_rv, codegen_wasm |
@@ -167,19 +167,64 @@ consumer, with the same LCG as `stdlib/proptest.fg`.
   ZeroDivisionError traceback. First `qasida replay` run
   builds and caches the Qasida program, like guide/lint.
 
+## Slice 2: seal.py deleted (88 lines)
+
+`forge_lang/seal.py` was the next leaf: no compiler
+imports, one consumer (`cli.py` `_cmd_check_releasekit`
+for `check --seal` / `--verify-seal` without
+`--sign-key`; the HMAC signing paths are releasekit's
+and are untouched), plus the shared harness pinning its
+Python API directly.
+
+- New `forge_lang/tools_qasida/seal.fg` is the
+  implementation (SHA-256 inlined from
+  `stdlib/sha256.fg`, as `pkg.fg` does; byte-exact
+  `.seal` format and verdict lines; ELF32/64, both
+  endians, W^X program-header audit; digest comparison
+  with no early exit).
+- `_cmd_check_seal` in `forge_lang/cli.py` only forwards
+  argv through the shared bootstrap launcher.
+  `forge_lang/dispatch.py` now routes
+  `check --seal`/`--verify-seal` to that handler, as it
+  already did for `--capability-diff`/`--untrusted`:
+  before this slice the flags routed to the hosted
+  checker, which rejects them, so the seal was
+  reachable only via `--python`.
+- `forge_lang/seal.py` is deleted. Net Python: 75 fewer
+  lines (88 deleted, 10 added in cli.py, 3 in
+  dispatch.py).
+- `tests/test_seal_qasida_v1.fg` pins the exact
+  pre-migration behaviour: seal/verify stdout and
+  stderr bytes and exit codes, `.seal` file bytes, no
+  seal, tamper, empty file, duplicate/CRLF `.seal`
+  fields, ELF W^X indexes for 32/64-bit and both
+  endians, truncated ELF, missing file, directory,
+  both-flags precedence, and the dispatch route. The
+  shared harness's seal case now pins seal/verify/W^X
+  through the CLI instead of importing the deleted
+  module.
+- Limits: a truncated ELF header/program header (or a
+  program-header offset with the top bit set) prints
+  one line (`qasida: error: truncated ELF header or
+  program headers: ...`) and exits 1 instead of a
+  Python traceback; the whole file is read into memory
+  (the Python original streamed the digest in 64 KiB
+  chunks); a non-UTF-8 `.seal` file reads as a mismatch
+  (TAMPERED) instead of a decode traceback; an
+  unreadable input file fails with the runtime's
+  cannot-read error instead of the errno line. First
+  seal/verify run builds and caches the Qasida program,
+  like guide/lint/replay.
+
 ## Next candidates, with blockers
 
 In leaf order (CLI-only importers, smallest first):
 
-- `seal.py` (88): SHA-256 seal, HMAC signing, ELF W^X
-  audit. Portable — stdlib sha256 exists in Qasida;
-  needs byte-exact `.seal`/`.sig` formats and ELF
-  program-header parsing for 32/64-bit, both endians.
-  Next slice candidate.
 - `modelcheck.py` (97): JSON spec plus a Python-like
   guard/invariant expression evaluator (AST whitelist).
   Needs a JSON parser and an expression parser/evaluator
   in Qasida; no hosted mirror. Portable, larger.
+  Next slice candidate.
 - `capdiff.py` (70): not a leaf in substance — it imports
   checker/compiler/effects to compute capability sets.
   Migrates only with a hosted graph/capability surface.

@@ -746,6 +746,23 @@ def _cmd_check_gates(args):
     return None
 
 
+def _cmd_check_seal(args, mode):
+    # The implementation is Qasida (tools_qasida/seal.fg);
+    # this handler only forwards argv through the shared
+    # bootstrap launcher, as guide/lint/daemon/replay do.
+    # The old forge_lang/seal.py is deleted (forge_lang
+    # Qasida migration slice 2).
+    from forge_lang.bootstrap_launcher import cached_binary, raise_stack
+    try:
+        binary = cached_binary("seal")
+    except OSError as e:
+        print(f"qasida seal: {e}", file=sys.stderr)
+        return 1
+    raise_stack()
+    return subprocess.run([binary, mode, args.file],
+                          check=False).returncode
+
+
 def _cmd_check_releasekit(args):
     if getattr(args, "fixpoint", None):
         from forge_lang.releasekit import fixpoint_compare
@@ -769,16 +786,9 @@ def _cmd_check_releasekit(args):
             print(line, file=sys.stdout if ok else sys.stderr)
         return 0 if ok else 1
     if getattr(args, "seal", False):
-        from forge_lang.seal import seal
-        for line in seal(args.file):
-            print(line)
-        return 0
+        return _cmd_check_seal(args, "--seal")
     if getattr(args, "verify_seal", False):
-        from forge_lang.seal import verify
-        ok, lines = verify(args.file)
-        for line in lines:
-            print(line, file=sys.stdout if ok else sys.stderr)
-        return 0 if ok else 1
+        return _cmd_check_seal(args, "--verify")
     if getattr(args, "capability_diff", None):
         from forge_lang.capdiff import capability_diff
         flagged, lines = capability_diff(args.capability_diff, args.file)

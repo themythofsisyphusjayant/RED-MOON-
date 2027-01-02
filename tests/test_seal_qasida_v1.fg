@@ -1,0 +1,345 @@
+// Own test: Qasida seal implementation parity.
+//
+// forge_lang slice 2 of the forge_lang Qasida migration
+// (docs/FORGE_LANG_QASIDA_MIGRATION.md): the seal logic
+// moved from forge_lang/seal.py (deleted) to
+// forge_lang/tools_qasida/seal.fg, behind the thin CLI
+// handler in forge_lang/cli.py, with dispatch routing
+// check --seal/--verify-seal to that handler. This test
+// pins the exact pre-migration CLI behaviour (stdout and
+// stderr bytes, exit codes, .seal file bytes) for
+// seal/verify clean, no seal, tamper, empty file,
+// malformed .seal contents, ELF W^X audit (32/64-bit,
+// both endians, multi-segment indexes), truncated ELF,
+// missing file, directory, both-flags precedence, and
+// the dispatch route. Every expected value below was
+// captured from the Python implementation before
+// deletion. Run from the repo root with
+// `qasida test tests/test_seal_qasida_v1.fg`, through
+// the selective runner, or directly as a program.
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut v: int = n;
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    return out;
+}
+
+struct Res {
+    rc: int;
+    out: str;
+    err: str;
+}
+
+fn run_check(scratch: str, tag: str,
+             argv: str) -> Res {
+    let out_path: str = scratch + "/" + tag + ".out";
+    let err_path: str = scratch + "/" + tag + ".err";
+    let rc: int = run_command(
+        "python3 forge.py --python check " + argv
+        + " > " + out_path + " 2> " + err_path);
+    return Res {
+        rc: rc,
+        out: read_file(out_path),
+        err: read_file(err_path)
+    };
+}
+
+fn check(name: str, cond: bool, detail: str) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name + ": " + detail);
+    return 1;
+}
+
+fn put16(mut b: [int], off: int, v: int,
+         le: bool) -> [int] {
+    if le {
+        b[off] = v % 256;
+        b[off + 1] = v / 256 % 256;
+    } else {
+        b[off] = v / 256 % 256;
+        b[off + 1] = v % 256;
+    }
+    return b;
+}
+
+fn put32(mut b: [int], off: int, v: int,
+         le: bool) -> [int] {
+    let mut i: int = 0;
+    while i < 4 {
+        let mut shift: int = i;
+        if !le { shift = 3 - i; }
+        let mut div: int = 1;
+        let mut j: int = 0;
+        while j < shift {
+            div = div * 256;
+            j = j + 1;
+        }
+        b[off + i] = v / div % 256;
+        i = i + 1;
+    }
+    return b;
+}
+
+fn make_elf(path: str, is64: bool, le: bool,
+            types: [int], flags: [int]) -> bool {
+    let mut hdr: int = 52;
+    let mut ph: int = 32;
+    if is64 { hdr = 64; ph = 56; }
+    let total: int = hdr + ph * len(types);
+    let mut b: [int] = [];
+    let mut i: int = 0;
+    while i < total {
+        push(b, 0);
+        i = i + 1;
+    }
+    b[0] = 127;
+    b[1] = 69;
+    b[2] = 76;
+    b[3] = 70;
+    if is64 { b[4] = 2; } else { b[4] = 1; }
+    if le { b[5] = 1; } else { b[5] = 2; }
+    if is64 {
+        if le {
+            b = put32(b, 32, hdr, le);
+        } else {
+            b = put32(b, 36, hdr, le);
+        }
+        b = put16(b, 54, ph, le);
+        b = put16(b, 56, len(types), le);
+    } else {
+        b = put32(b, 28, hdr, le);
+        b = put16(b, 42, ph, le);
+        b = put16(b, 44, len(types), le);
+    }
+    i = 0;
+    while i < len(types) {
+        let off: int = hdr + i * ph;
+        b = put32(b, off, types[i], le);
+        if is64 {
+            b = put32(b, off + 4, flags[i], le);
+        } else {
+            b = put32(b, off + 24, flags[i], le);
+        }
+        i = i + 1;
+    }
+    return write_bytes(path, b);
+}
+
+fn test_seal_qasida_v1() -> bool {
+    let scratch: str = "/tmp/qasida_seal_test_"
+        + itoa(clock_micros());
+    let _mk: int = run_command("mkdir -p " + scratch);
+    let mut fails: int = 0;
+    let art: str = scratch + "/art.bin";
+    let mut body: str = "";
+    let mut i: int = 0;
+    while i < 100 {
+        body = body + "hello qasida";
+        i = i + 1;
+    }
+    let _w: bool = write_file(art, body);
+    let digest16: str = "7861c200c43d3bfc";
+    let digest: str = digest16
+        + "e1d731aea3d6af1c3f5e75006e886caaaad22b05ac"
+        + "21896a";
+
+    let r1: Res = run_check(scratch, "noseal",
+        "--verify-seal " + art);
+    fails = fails + check("verify no seal exact",
+        r1.rc == 0 && r1.err == "" && r1.out
+            == "size=1200 sha256=" + digest16 + "...\n"
+            + "seal: none (run --seal first)\n"
+            + "wx: n/a (not ELF)\n",
+        r1.out + r1.err);
+
+    let r2: Res = run_check(scratch, "seal",
+        "--seal " + art);
+    fails = fails + check("seal exact output",
+        r2.rc == 0 && r2.err == "" && r2.out
+            == "sealed: " + art + " size=1200 sha256="
+            + digest16 + "...\n",
+        r2.out + r2.err);
+    fails = fails + check("seal file exact bytes",
+        read_file(art + ".seal")
+            == "sha256=" + digest + "\nsize=1200\n",
+        read_file(art + ".seal"));
+
+    let r3: Res = run_check(scratch, "clean",
+        "--verify-seal " + art);
+    fails = fails + check("verify clean exact",
+        r3.rc == 0 && r3.err == "" && r3.out
+            == "size=1200 sha256=" + digest16 + "...\n"
+            + "seal: VERIFIED\nwx: n/a (not ELF)\n",
+        r3.out + r3.err);
+
+    let r3d: Res = run_check(scratch, "both",
+        "--seal --verify-seal " + art);
+    fails = fails + check("both flags seal wins",
+        r3d.rc == 0 && r3d.out == r2.out,
+        r3d.out + r3d.err);
+
+    let _wt: bool = write_file(art,
+        "i" + substr(body, 1, len(body) - 1));
+    let r4: Res = run_check(scratch, "tamper",
+        "--verify-seal " + art);
+    fails = fails + check("tamper exact stderr",
+        r4.rc == 1 && r4.out == "" && r4.err
+            == "size=1200 sha256=c2d0a72734720d61...\n"
+            + "seal: TAMPERED\nwx: n/a (not ELF)\n",
+        r4.out + r4.err);
+    let _wr: bool = write_file(art, body);
+
+    let _wm: bool = write_file(art + ".seal",
+        "sha256=" + digest + "\nsize=1200\nsize=999\n");
+    let r5: Res = run_check(scratch, "dup",
+        "--verify-seal " + art);
+    fails = fails + check("duplicate field last wins",
+        r5.rc == 1 && r5.out == ""
+            && starts_with(r5.err,
+                "size=1200 sha256=" + digest16),
+        r5.out + r5.err);
+
+    let _wc: bool = write_file(art + ".seal",
+        "sha256=" + digest + "\r\nsize=1200\r\n");
+    let r6: Res = run_check(scratch, "crlf",
+        "--verify-seal " + art);
+    fails = fails + check("crlf seal verifies",
+        r6.rc == 0 && r6.out == r3.out,
+        r6.out + r6.err);
+
+    let empty: str = scratch + "/empty";
+    let _we: bool = write_file(empty, "");
+    let r7: Res = run_check(scratch, "emptyseal",
+        "--seal " + empty);
+    fails = fails + check("empty file seal exact",
+        r7.rc == 0 && r7.out
+            == "sealed: " + empty
+            + " size=0 sha256=e3b0c44298fc1c14...\n"
+            && read_file(empty + ".seal")
+            == "sha256=e3b0c44298fc1c149afbf4c8996fb"
+            + "92427ae41e4649b934ca495991b7852b855\n"
+            + "size=0\n",
+        r7.out + r7.err);
+
+    let elf1: str = scratch + "/rwx64.elf";
+    let _e1: bool = make_elf(elf1, true, true,
+        [1], [7]);
+    let r8: Res = run_check(scratch, "rwx64",
+        "--verify-seal " + elf1);
+    fails = fails + check("elf64 le rwx exact",
+        r8.rc == 1 && r8.out == "" && r8.err
+            == "size=120 sha256=c36ad39248a92912...\n"
+            + "seal: none (run --seal first)\n"
+            + "wx: VIOLATION RWX PT_LOAD segments "
+            + "[0]\n",
+        r8.out + r8.err);
+
+    let elf2: str = scratch + "/rwx64be.elf";
+    let _e2: bool = make_elf(elf2, true, false,
+        [1, 1, 2, 1], [7, 6, 7, 3]);
+    let r9: Res = run_check(scratch, "rwx64be",
+        "--verify-seal " + elf2);
+    fails = fails + check("elf64 be multi indexes",
+        r9.rc == 1 && r9.err
+            == "size=288 sha256=9ffc9b2ec4d7c2e0...\n"
+            + "seal: none (run --seal first)\n"
+            + "wx: VIOLATION RWX PT_LOAD segments "
+            + "[0, 3]\n",
+        r9.out + r9.err);
+
+    let elf3: str = scratch + "/rwx32.elf";
+    let _e3: bool = make_elf(elf3, false, true,
+        [1], [7]);
+    let r10: Res = run_check(scratch, "rwx32",
+        "--verify-seal " + elf3);
+    fails = fails + check("elf32 le rwx exact",
+        r10.rc == 1 && r10.err
+            == "size=84 sha256=e7bf2df1e174c551...\n"
+            + "seal: none (run --seal first)\n"
+            + "wx: VIOLATION RWX PT_LOAD segments "
+            + "[0]\n",
+        r10.out + r10.err);
+
+    let elf4: str = scratch + "/rx32be.elf";
+    let _e4: bool = make_elf(elf4, false, false,
+        [1, 1], [5, 2]);
+    let r11: Res = run_check(scratch, "rx32be",
+        "--verify-seal " + elf4);
+    fails = fails + check("elf32 be rx clean exact",
+        r11.rc == 0 && r11.err == "" && r11.out
+            == "size=116 sha256=1b1c4c0b9d1729f4...\n"
+            + "seal: none (run --seal first)\n"
+            + "wx: ok (no writable+executable "
+            + "PT_LOAD)\n",
+        r11.out + r11.err);
+
+    let trunc: str = scratch + "/trunc.elf";
+    let mut tb: [int] = [127, 69, 76, 70, 2, 1];
+    i = 6;
+    while i < 52 {
+        push(tb, 0);
+        i = i + 1;
+    }
+    let _e5: bool = write_bytes(trunc, tb);
+    let r12: Res = run_check(scratch, "trunc",
+        "--verify-seal " + trunc);
+    fails = fails + check("truncated elf one line",
+        r12.rc == 1 && r12.out == "" && r12.err
+            == "qasida: error: truncated ELF header "
+            + "or program headers: " + trunc + "\n",
+        r12.out + r12.err);
+
+    let r13: Res = run_check(scratch, "missing",
+        "--seal " + scratch + "/nope");
+    fails = fails + check("missing file exact",
+        r13.rc == 1 && r13.out == "" && r13.err
+            == "qasida: error: file not found: "
+            + scratch + "/nope\n",
+        r13.out + r13.err);
+
+    let r14: Res = run_check(scratch, "dir",
+        "--verify-seal " + scratch);
+    fails = fails + check("directory exact",
+        r14.rc == 1 && r14.out == "" && r14.err
+            == "qasida: error: [Errno 21] Is a "
+            + "directory: '" + scratch + "'\n",
+        r14.out + r14.err);
+
+    let out15: str = scratch + "/dispatch.out";
+    let err15: str = scratch + "/dispatch.err";
+    let rc15: int = run_command(
+        "python3 forge.py check --verify-seal " + art
+        + " > " + out15 + " 2> " + err15);
+    fails = fails + check("dispatch route verifies",
+        rc15 == 0 && read_file(out15) == r3.out
+            && read_file(err15) == "",
+        read_file(out15) + read_file(err15));
+
+    fails = fails + check("python module deleted",
+        !file_exists("forge_lang/seal.py"),
+        "forge_lang/seal.py still exists");
+    fails = fails + check("qasida implementation present",
+        file_exists("forge_lang/tools_qasida/seal.fg"),
+        "forge_lang/tools_qasida/seal.fg missing");
+
+    let _rm: int = run_command("rm -rf " + scratch);
+    if fails == 0 {
+        println("test_seal_qasida_v1: all passed");
+        return true;
+    }
+    println("test_seal_qasida_v1: failures above");
+    return false;
+}
+
+fn main() -> int {
+    if test_seal_qasida_v1() { return 0; }
+    return 1;
+}
