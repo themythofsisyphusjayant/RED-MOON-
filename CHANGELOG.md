@@ -8,6 +8,29 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- forge_lang Qasida migration slice 3: finite model
+  checking is Qasida. `forge_lang/modelcheck.py`
+  (97 lines) is deleted;
+  `forge_lang/tools_qasida/modelcheck.fg` is the
+  implementation behind `qasida modelcheck`,
+  forwarded by the thin CLI handler through the
+  shared bootstrap launcher (guide/lint/daemon/
+  replay/seal pattern). It carries its own JSON
+  parser (json2.fg node-document shape, int/float
+  distinct, duplicate keys last-wins, `\u` escapes,
+  Python decoder error messages) and a Python-like
+  expression parser/evaluator that validates against
+  the original AST whitelist in `ast.walk` order
+  before evaluating, so calls, attributes,
+  subscripts, and unknown variables are rejected
+  with the original's messages and nothing outside
+  the whitelist ever evaluates. Own test
+  `tests/test_modelcheck_qasida_v1.fg` pins the exact
+  pre-migration reports, state dumps, whitelist
+  rejects, and malformed-JSON errors (tracebacks
+  become one stderr line plus exit 1; integers are
+  64-bit and variable values must be scalars).
+
 - forge_lang Qasida migration slice 2: the artifact
   seal is Qasida. `forge_lang/seal.py` (88 lines) is
   deleted; `forge_lang/tools_qasida/seal.fg` is the

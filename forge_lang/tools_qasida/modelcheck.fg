@@ -1,0 +1,5447 @@
+// qasida modelcheck: finite model checking, in Qasida.
+//
+// This program is the implementation behind
+// `qasida modelcheck SPEC.json`. It replaces
+// forge_lang/modelcheck.py (deleted in the forge_lang
+// Qasida migration, slice 3; see
+// docs/FORGE_LANG_QASIDA_MIGRATION.md). The Python side is
+// only the CLI handler in forge_lang/cli.py forwarding
+// argv through the shared bootstrap launcher, exactly as
+// guide/lint/daemon/replay/seal do.
+//
+// Spec (JSON):
+//   {"vars": {"inner": false, "outer": false},
+//    "actions": [{"name": "open_inner",
+//                 "guard": "not inner",
+//                 "set": {"inner": true}}],
+//    "invariant": "not (inner and outer)",
+//    "max_states": 100000}
+//
+// Expressions are Python-like over the vars, parsed to an
+// AST and validated against the same whitelist the Python
+// original used (Expression, BoolOp, UnaryOp, BinOp,
+// Compare, Name, Constant, and the operators And, Or,
+// Not, USub, Add, Sub, Mult, Mod, Eq, NotEq, Lt, LtE,
+// Gt, GtE), in ast.walk (breadth-first) order, before any
+// evaluation: a call, attribute, subscript, division, or
+// unknown variable anywhere in the expression is rejected
+// with the original's message even on a short-circuited
+// branch. Nothing is ever evaluated outside that
+// whitelist. BFS from the initial state, so a reported
+// counterexample is a shortest path. Report lines, state
+// counts, exit codes (0 holds, 1 violated or
+// inconclusive), duplicate-key last-wins, JSON number
+// int/float distinction, and sorted-key state dumps match
+// the deleted module.
+//
+// The JSON parser follows the flat node-document shape of
+// stdlib/json2.fg, extended for this tool: int and float
+// nodes are distinct, duplicate keys keep every member
+// (extraction takes the last, as Python dicts do),
+// \u escapes decode (including surrogate pairs), and
+// malformed input is a named error with the Python json
+// decoder's message and line/column instead of a
+// traceback. No stdlib expression evaluator exists to
+// reuse (stdlib/interp.fg and consteval.fg evaluate
+// Qasida, not the Python-like guard language), so the
+// expression parser/evaluator below is new, written for
+// the whitelist above.
+//
+// Named limits, all one stderr line plus exit 1 where the
+// Python original raised a traceback (or, where noted,
+// accepted more): integers are 64-bit (JSON, literal, or
+// arithmetic overflow is an error, not a big int);
+// variable and set values must be scalars (null, bool,
+// number, string), not arrays/objects; strings may not
+// contain NUL (the runtime's strings are C strings);
+// bytes, complex, and Ellipsis constants and \N{...}
+// escapes are rejected; JSON nesting is capped at 512
+// and expression nesting at 200; a NaN state revisited
+// counts as seen (Python's identity-based tuple equality
+// could rediscover it); string repeat results are capped
+// at 1000000 bytes. First run builds and caches the
+// Qasida program, like guide/lint/replay/seal.
+//
+// Internal argv (from the CLI handler, unchanged
+// surface): modelcheck FILE
+
+// A scalar value. kind: 0 null, 1 bool, 2 int, 3 float,
+// 4 str, 5 bytes constant, 6 complex constant,
+// 7 Ellipsis constant, 8 int literal beyond 64 bits
+// (s holds the literal text), 9 non-scalar JSON value
+// (aux holds the JSON node id, s its type name).
+// err non-empty is a named error, threaded instead of
+// raised.
+struct Val {
+    kind: int;
+    i: int;
+    f: float;
+    b: bool;
+    s: str;
+    aux: int;
+    err: str;
+}
+
+fn val_null() -> Val {
+    return Val { kind: 0, i: 0, f: 0.0, b: false,
+        s: "", aux: 0, err: "" };
+}
+
+fn val_bool(v: bool) -> Val {
+    return Val { kind: 1, i: 0, f: 0.0, b: v,
+        s: "", aux: 0, err: "" };
+}
+
+fn val_int(v: int) -> Val {
+    return Val { kind: 2, i: v, f: 0.0, b: false,
+        s: "", aux: 0, err: "" };
+}
+
+fn val_float(v: float) -> Val {
+    return Val { kind: 3, i: 0, f: v, b: false,
+        s: "", aux: 0, err: "" };
+}
+
+fn val_str(v: str) -> Val {
+    return Val { kind: 4, i: 0, f: 0.0, b: false,
+        s: v, aux: 0, err: "" };
+}
+
+fn val_err(msg: str) -> Val {
+    return Val { kind: 0, i: 0, f: 0.0, b: false,
+        s: "", aux: 0, err: msg };
+}
+
+fn type_name(v: Val) -> str {
+    if v.kind == 0 { return "NoneType"; }
+    if v.kind == 1 { return "bool"; }
+    if v.kind == 2 { return "int"; }
+    if v.kind == 3 { return "float"; }
+    if v.kind == 4 { return "str"; }
+    if v.kind == 5 { return "bytes"; }
+    if v.kind == 6 { return "complex"; }
+    if v.kind == 7 { return "ellipsis"; }
+    if v.kind == 8 { return "int"; }
+    return v.s;
+}
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut v: int = n;
+    let mut out: str = "";
+    while v != 0 {
+        let mut d: int = v % 10;
+        if d < 0 { d = 0 - d; }
+        out = substr("0123456789", d, 1) + out;
+        v = v / 10;
+    }
+    if n < 0 { out = "-" + out; }
+    return out;
+}
+
+fn is_digit_c(c: str) -> bool {
+    return c >= "0" && c <= "9";
+}
+
+fn hex_digit_val(c: str) -> int {
+    if is_digit_c(c) { return char_at(c, 0) - 48; }
+    if c >= "a" && c <= "f" {
+        return char_at(c, 0) - 87;
+    }
+    if c >= "A" && c <= "F" {
+        return char_at(c, 0) - 55;
+    }
+    return -1;
+}
+
+fn hex4(n: int) -> str {
+    let digits: str = "0123456789abcdef";
+    let mut out: str = "";
+    let mut shift: int = 4096;
+    while shift >= 1 {
+        out = out + substr(digits, n / shift % 16, 1);
+        shift = shift / 16;
+    }
+    return out;
+}
+
+fn byte_ctrl() -> str {
+    return "	\n\r";
+}
+
+fn byte_ascii() -> str {
+    return " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+}
+
+fn byte_cont() -> str {
+    return " ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿";
+}
+
+fn byte_lead2() -> str {
+    return "ÀĀŀƀǀȀɀʀˀ̀̀΀πЀрҀӀԀՀր׀؀ـڀۀ܀݀ހ߀";
+}
+
+fn byte_lead3() -> str {
+    return "ࠀက 　䀀倀怀瀀耀退ꀀ뀀쀀퀀";
+}
+
+fn byte_lead4() -> str {
+    return "𐀀񀀀򀀀󀀀􀀀";
+}
+
+// One byte as a one-byte string. Qasida has char_at (byte
+// value of a string index) but no chr(), so bytes are
+// sliced out of literal tables: raw control bytes,
+// printable ASCII, and the UTF-8 encodings of
+// U+0080..U+00BF (continuation bytes 128..191),
+// U+0080, U+00C0, ... (lead bytes 194..223),
+// U+0800, U+1000, ... (lead bytes 224..239), and
+// U+10000, U+40000, ... (lead bytes 240..244). Bytes
+// 0, 192, 193, and 245..255 never occur in valid UTF-8
+// (or the WTF-8 form used for lone surrogates) and are
+// not produced; NUL in a string is a named limit above.
+fn byte_str(b: int) -> str {
+    if b >= 1 && b < 32 {
+        return substr(byte_ctrl(), b - 1, 1);
+    }
+    if b >= 32 && b < 127 {
+        return substr(byte_ascii(), b - 32, 1);
+    }
+    if b == 127 {
+        return substr(byte_ctrl(), 31, 1);
+    }
+    if b >= 128 && b < 192 {
+        return substr(byte_cont(), (b - 128) * 2 + 1, 1);
+    }
+    if b >= 194 && b < 224 {
+        return substr(byte_lead2(), (b - 194) * 2, 1);
+    }
+    if b >= 224 && b < 240 {
+        return substr(byte_lead3(), (b - 224) * 3, 1);
+    }
+    if b >= 240 && b < 245 {
+        return substr(byte_lead4(), (b - 240) * 4, 1);
+    }
+    return "";
+}
+
+// Encode one codepoint as UTF-8 bytes in a string.
+// Surrogate codepoints encode in WTF-8 form so a lone
+// surrogate from a \u escape round-trips to the same
+// \uXXXX on output, as Python's json does.
+fn utf8_encode_cp(cp: int) -> str {
+    if cp < 128 {
+        return byte_str(cp);
+    }
+    if cp < 2048 {
+        return byte_str(192 + cp / 64)
+            + byte_str(128 + cp % 64);
+    }
+    if cp < 65536 {
+        return byte_str(224 + cp / 4096)
+            + byte_str(128 + cp / 64 % 64)
+            + byte_str(128 + cp % 64);
+    }
+    return byte_str(240 + cp / 262144)
+        + byte_str(128 + cp / 4096 % 64)
+        + byte_str(128 + cp / 64 % 64)
+        + byte_str(128 + cp % 64);
+}
+
+struct Decoded {
+    cp: int;
+    width: int;
+    ok: bool;
+}
+
+// Decode the UTF-8 sequence at byte i of s. Strict mode
+// rejects overlong forms, surrogates, and values above
+// U+10FFFF (Python's UTF-8 decoder); non-strict also
+// accepts the WTF-8 surrogate form utf8_encode_cp makes.
+fn utf8_decode_at(s: str, i: int,
+                  strict: bool) -> Decoded {
+    let bad: Decoded = Decoded { cp: 0, width: 1,
+        ok: false };
+    let b0: int = char_at(s, i);
+    if b0 < 128 {
+        return Decoded { cp: b0, width: 1, ok: true };
+    }
+    if b0 >= 194 && b0 < 224 {
+        if i + 1 >= len(s) { return bad; }
+        let b1: int = char_at(s, i + 1);
+        if b1 < 128 || b1 >= 192 { return bad; }
+        let cp: int = (b0 - 192) * 64 + b1 - 128;
+        if cp < 128 { return bad; }
+        return Decoded { cp: cp, width: 2, ok: true };
+    }
+    if b0 >= 224 && b0 < 240 {
+        if i + 2 >= len(s) { return bad; }
+        let b1: int = char_at(s, i + 1);
+        let b2: int = char_at(s, i + 2);
+        if b1 < 128 || b1 >= 192 { return bad; }
+        if b2 < 128 || b2 >= 192 { return bad; }
+        let cp: int = (b0 - 224) * 4096
+            + (b1 - 128) * 64 + b2 - 128;
+        if cp < 2048 { return bad; }
+        if strict && cp >= 55296 && cp < 57344 {
+            return bad;
+        }
+        return Decoded { cp: cp, width: 3, ok: true };
+    }
+    if b0 >= 240 && b0 < 245 {
+        if i + 3 >= len(s) { return bad; }
+        let b1: int = char_at(s, i + 1);
+        let b2: int = char_at(s, i + 2);
+        let b3: int = char_at(s, i + 3);
+        if b1 < 128 || b1 >= 192 { return bad; }
+        if b2 < 128 || b2 >= 192 { return bad; }
+        if b3 < 128 || b3 >= 192 { return bad; }
+        let cp: int = (b0 - 240) * 262144
+            + (b1 - 128) * 4096 + (b2 - 128) * 64
+            + b3 - 128;
+        if cp < 65536 || cp > 1114111 { return bad; }
+        return Decoded { cp: cp, width: 4, ok: true };
+    }
+    return bad;
+}
+
+fn is_nan_f(f: float) -> bool {
+    return f != f;
+}
+
+fn is_inf_f(f: float) -> bool {
+    return f != 0.0 && f + f == f;
+}
+
+// 2^63 as a float, computed so the hosted and Python
+// emitters agree byte for byte (they format large
+// float literals differently).
+fn two_pow_63() -> float {
+    return 9223372036854775807 as float;
+}
+
+struct ExactDec {
+    digits: str;
+    e10: int;
+}
+
+fn big_mul_small(mut limbs: [int],
+                 mul: int) -> [int] {
+    let mut carry: int = 0;
+    let mut i: int = 0;
+    while i < len(limbs) {
+        let cur: int = limbs[i] * mul + carry;
+        limbs[i] = cur % 1000000000;
+        carry = cur / 1000000000;
+        i = i + 1;
+    }
+    while carry > 0 {
+        push(limbs, carry % 1000000000);
+        carry = carry / 1000000000;
+    }
+    return limbs;
+}
+
+fn big_digits(limbs: [int]) -> str {
+    let mut out: str = itoa(limbs[len(limbs) - 1]);
+    let mut i: int = len(limbs) - 2;
+    while i >= 0 {
+        let mut part: str = itoa(limbs[i]);
+        while len(part) < 9 {
+            part = "0" + part;
+        }
+        out = out + part;
+        i = i - 1;
+    }
+    return out;
+}
+
+// Exact decimal expansion of a positive finite float:
+// value = digits[0].digits[1:] * 10^e10, with no
+// trailing zeros. The mantissa is extracted exactly
+// (scaling by powers of two is exact), then the
+// binary exponent is applied to a big integer in
+// base-10^9 limbs: times 2^k, or times 5^-k with a
+// decimal shift. This is what makes the shortest
+// round-trip digits below exact at every exponent,
+// where mantissa scaling by pow(10, e) loses the
+// last digit.
+fn exact_decimal(m_in: float) -> ExactDec {
+    let mut m: float = m_in;
+    let mut e2: int = 0;
+    while m >= 2.0 {
+        m = m / 2.0;
+        e2 = e2 + 1;
+    }
+    while m < 1.0 {
+        m = m * 2.0;
+        e2 = e2 - 1;
+    }
+    let mant: int = (m * 4503599627370496.0) as int;
+    let mut limbs: [int] = [];
+    let mut rest: int = mant;
+    while rest > 0 {
+        push(limbs, rest % 1000000000);
+        rest = rest / 1000000000;
+    }
+    let k: int = e2 - 52;
+    let mut e10: int = 0;
+    if k >= 0 {
+        let mut i: int = 0;
+        while i < k {
+            limbs = big_mul_small(limbs, 2);
+            i = i + 1;
+        }
+        let digits: str = big_digits(limbs);
+        e10 = len(digits) - 1;
+        return ExactDec {
+            digits: trim_trailing_zeros(digits),
+            e10: e10 };
+    }
+    let mut i2: int = 0;
+    while i2 < 0 - k {
+        limbs = big_mul_small(limbs, 5);
+        i2 = i2 + 1;
+    }
+    let digits2: str = big_digits(limbs);
+    e10 = len(digits2) - 1 + k;
+    return ExactDec {
+        digits: trim_trailing_zeros(digits2),
+        e10: e10 };
+}
+
+fn trim_trailing_zeros(digits: str) -> str {
+    let mut out: str = digits;
+    while len(out) > 1
+        && substr(out, len(out) - 1, 1) == "0" {
+        out = substr(out, 0, len(out) - 1);
+    }
+    return out;
+}
+
+// Round exact digits to prec significant digits,
+// half to even, as Python's float repr does.
+fn round_digits(exact: ExactDec,
+                prec: int) -> ExactDec {
+    if len(exact.digits) <= prec {
+        return exact;
+    }
+    let mut kept: str = substr(exact.digits, 0, prec);
+    let next_digit: int =
+        char_at(exact.digits, prec) - 48;
+    let mut rest_nonzero: bool = false;
+    let mut i: int = prec + 1;
+    while i < len(exact.digits) {
+        if exact.digits[i] != "0" {
+            rest_nonzero = true;
+        }
+        i = i + 1;
+    }
+    let mut round_up: bool = false;
+    if next_digit > 5 {
+        round_up = true;
+    } else if next_digit == 5 {
+        if rest_nonzero {
+            round_up = true;
+        } else if (char_at(kept, prec - 1) - 48) % 2
+            == 1 {
+            round_up = true;
+        }
+    }
+    let mut e10: int = exact.e10;
+    if round_up {
+        let mut j: int = prec - 1;
+        let mut carry: bool = true;
+        while j >= 0 && carry {
+            let d: int = char_at(kept, j) - 48 + 1;
+            if d == 10 {
+                kept = substr(kept, 0, j) + "0"
+                    + substr(kept, j + 1,
+                        prec - j - 1);
+                j = j - 1;
+            } else {
+                kept = substr(kept, 0, j)
+                    + substr("0123456789", d, 1)
+                    + substr(kept, j + 1,
+                        prec - j - 1);
+                carry = false;
+            }
+        }
+        if carry {
+            kept = "1";
+            e10 = e10 + 1;
+        }
+    }
+    return ExactDec {
+        digits: trim_trailing_zeros(kept), e10: e10 };
+}
+
+// Python repr() of a float: shortest digits that round
+// trip, fixed notation for decimal exponents in
+// [-4, 16), scientific outside, always a decimal point
+// or exponent. Digits come from the exact decimal
+// expansion, rounded at each precision 1..17; the
+// first candidate parse_float reads back as the same
+// float wins.
+fn float_repr(f: float) -> str {
+    if is_nan_f(f) { return "nan"; }
+    if is_inf_f(f) {
+        if f < 0.0 { return "-inf"; }
+        return "inf";
+    }
+    if f == 0.0 {
+        if 1.0 / f < 0.0 { return "-0.0"; }
+        return "0.0";
+    }
+    let mut sign: str = "";
+    let mut m: float = f;
+    if m < 0.0 {
+        sign = "-";
+        m = 0.0 - m;
+    }
+    let exact: ExactDec = exact_decimal(m);
+    let mut prec: int = 1;
+    while prec <= 17 {
+        let rounded: ExactDec = round_digits(exact,
+            prec);
+        let cand: str = format_decimal(rounded.digits,
+            rounded.e10);
+        if parse_float(sign + cand) == f {
+            return sign + cand;
+        }
+        prec = prec + 1;
+    }
+    let rounded17: ExactDec = round_digits(exact, 17);
+    return sign + format_decimal(rounded17.digits,
+        rounded17.e10);
+}
+
+// digits is the significant digits with no trailing
+// zeros (at least one); the value is
+// digits[0].digits[1:] * 10^e. Python float repr style.
+fn format_decimal(digits: str, e: int) -> str {
+    if e >= -4 && e < 16 {
+        if e >= 0 {
+            let mut intpart: str = digits;
+            while len(intpart) < e + 1 {
+                intpart = intpart + "0";
+            }
+            if len(digits) > e + 1 {
+                return substr(digits, 0, e + 1) + "."
+                    + substr(digits, e + 1,
+                        len(digits) - e - 1);
+            }
+            return intpart + ".0";
+        }
+        let mut out: str = "0.";
+        let mut z: int = 0 - e - 1;
+        while z > 0 {
+            out = out + "0";
+            z = z - 1;
+        }
+        return out + digits;
+    }
+    let mut out2: str = substr(digits, 0, 1);
+    if len(digits) > 1 {
+        out2 = out2 + "."
+            + substr(digits, 1, len(digits) - 1);
+    }
+    let mut esign: str = "+";
+    let mut ev: int = e;
+    if ev < 0 {
+        esign = "-";
+        ev = 0 - ev;
+    }
+    let mut estr: str = itoa(ev);
+    if len(estr) < 2 { estr = "0" + estr; }
+    return out2 + "e" + esign + estr;
+}
+
+// Python str() of a scalar value.
+fn py_str(v: Val) -> str {
+    if v.kind == 0 { return "None"; }
+    if v.kind == 1 {
+        if v.b { return "True"; }
+        return "False";
+    }
+    if v.kind == 2 { return itoa(v.i); }
+    if v.kind == 3 { return float_repr(v.f); }
+    if v.kind == 4 { return v.s; }
+    if v.kind == 7 { return "Ellipsis"; }
+    if v.kind == 8 { return v.s; }
+    return "";
+}
+
+// Python repr() of a string: single quotes unless the
+// string contains a single quote and no double quote;
+// backslash, quote, \n, \r, \t escaped; other control
+// and non-printable codepoints as \xXX / \uXXXX /
+// \UXXXXXXXX. Printable non-ASCII stays as UTF-8 bytes,
+// as Python repr keeps printable characters.
+fn py_repr_str(s: str) -> str {
+    let mut has_single: bool = false;
+    let mut has_double: bool = false;
+    let mut i: int = 0;
+    while i < len(s) {
+        if s[i] == "'" { has_single = true; }
+        if s[i] == "\"" { has_double = true; }
+        i = i + 1;
+    }
+    let mut qchar: str = "'";
+    if has_single && !has_double { qchar = "\""; }
+    let mut out: str = qchar;
+    i = 0;
+    while i < len(s) {
+        let d: Decoded = utf8_decode_at(s, i, false);
+        if !d.ok {
+            out = out + "\\x"
+                + substr(hex4(char_at(s, i)), 2, 2);
+            i = i + 1;
+        } else if d.cp == 92 {
+            out = out + "\\\\";
+            i = i + 1;
+        } else if d.cp == 10 {
+            out = out + "\\n";
+            i = i + 1;
+        } else if d.cp == 13 {
+            out = out + "\\r";
+            i = i + 1;
+        } else if d.cp == 9 {
+            out = out + "\\t";
+            i = i + 1;
+        } else if substr(s, i, 1) == qchar {
+            out = out + "\\" + qchar;
+            i = i + 1;
+        } else if d.cp < 32 || d.cp == 127
+            || (d.cp >= 128 && d.cp < 160)
+            || (d.cp >= 55296 && d.cp < 57344) {
+            if d.cp < 256 {
+                out = out + "\\x"
+                    + substr(hex4(d.cp), 2, 2);
+            } else {
+                out = out + "\\u" + hex4(d.cp);
+            }
+            i = i + d.width;
+        } else {
+            out = out + substr(s, i, d.width);
+            i = i + d.width;
+        }
+    }
+    return out + qchar;
+}
+
+// json.dumps(s, sort_keys=True) string escaping:
+// ensure_ascii, the short escapes, \u00XX for other
+// controls, \uXXXX (surrogate pairs above the BMP) for
+// non-ASCII.
+fn json_escape_str(s: str) -> str {
+    let mut out: str = "\"";
+    let mut i: int = 0;
+    while i < len(s) {
+        let d: Decoded = utf8_decode_at(s, i, false);
+        if !d.ok {
+            out = out + "\\u"
+                + hex4(char_at(s, i));
+            i = i + 1;
+        } else if d.cp == 34 {
+            out = out + "\\\"";
+            i = i + 1;
+        } else if d.cp == 92 {
+            out = out + "\\\\";
+            i = i + 1;
+        } else if d.cp == 8 {
+            out = out + "\\b";
+            i = i + 1;
+        } else if d.cp == 12 {
+            out = out + "\\f";
+            i = i + 1;
+        } else if d.cp == 10 {
+            out = out + "\\n";
+            i = i + 1;
+        } else if d.cp == 13 {
+            out = out + "\\r";
+            i = i + 1;
+        } else if d.cp == 9 {
+            out = out + "\\t";
+            i = i + 1;
+        } else if d.cp < 32 {
+            out = out + "\\u" + hex4(d.cp);
+            i = i + 1;
+        } else if d.cp < 127 {
+            out = out + substr(s, i, 1);
+            i = i + 1;
+        } else if d.cp < 65536 {
+            out = out + "\\u" + hex4(d.cp);
+            i = i + d.width;
+        } else {
+            let v: int = d.cp - 65536;
+            out = out + "\\u" + hex4(55296 + v / 1024)
+                + "\\u" + hex4(56320 + v % 1024);
+            i = i + d.width;
+        }
+    }
+    return out + "\"";
+}
+
+// json.dumps of one scalar state value.
+fn json_dump_val(v: Val) -> str {
+    if v.kind == 0 { return "null"; }
+    if v.kind == 1 {
+        if v.b { return "true"; }
+        return "false";
+    }
+    if v.kind == 2 { return itoa(v.i); }
+    if v.kind == 3 {
+        if is_nan_f(v.f) { return "NaN"; }
+        if is_inf_f(v.f) {
+            if v.f < 0.0 { return "-Infinity"; }
+            return "Infinity";
+        }
+        return float_repr(v.f);
+    }
+    if v.kind == 4 { return json_escape_str(v.s); }
+    return "";
+}
+
+// --- JSON parser -------------------------------------------------
+// Flat node document in the stdlib/json2.fg shape.
+// kind: 0 null, 1 bool, 2 int, 3 float, 4 str, 5 array,
+// 6 object. Children of an array/object form a
+// first/next sibling chain; object members carry their
+// key, duplicates included. err is the first problem,
+// in the Python json decoder's wording.
+
+struct JDoc {
+    kind: [int];
+    ival: [int];
+    fval: [float];
+    bval: [bool];
+    sval: [str];
+    first: [int];
+    next: [int];
+    key: [str];
+    err: str;
+}
+
+struct JRes {
+    doc: JDoc;
+    pos: int;
+    id: int;
+}
+
+fn j_new() -> JDoc {
+    return JDoc { kind: [], ival: [], fval: [],
+        bval: [], sval: [], first: [], next: [],
+        key: [], err: "" };
+}
+
+fn j_add(mut doc: JDoc, kind: int) -> JRes {
+    push(doc.kind, kind);
+    push(doc.ival, 0);
+    push(doc.fval, 0.0);
+    push(doc.bval, false);
+    push(doc.sval, "");
+    push(doc.first, -1);
+    push(doc.next, -1);
+    push(doc.key, "");
+    return JRes { doc: doc, pos: 0, id: len(doc.kind) - 1 };
+}
+
+// Python json error: "<msg>: line L column C (char N)".
+// Line/column count characters (codepoints), char is
+// the codepoint offset, as the decoder reports.
+fn j_err_at(text: str, pos: int, msg: str) -> str {
+    let mut line: int = 1;
+    let mut col: int = 1;
+    let mut chars: int = 0;
+    let mut i: int = 0;
+    while i < pos && i < len(text) {
+        let d: Decoded = utf8_decode_at(text, i, true);
+        let mut w: int = 1;
+        if d.ok { w = d.width; }
+        if text[i] == "\n" {
+            line = line + 1;
+            col = 1;
+        } else {
+            col = col + 1;
+        }
+        chars = chars + 1;
+        i = i + w;
+    }
+    return msg + ": line " + itoa(line) + " column "
+        + itoa(col) + " (char " + itoa(chars) + ")";
+}
+
+fn j_fail(mut doc: JDoc, text: str, pos: int,
+          msg: str) -> JRes {
+    if doc.err == "" {
+        doc.err = j_err_at(text, pos, msg);
+    }
+    return JRes { doc: doc, pos: pos, id: -1 };
+}
+
+fn j_skip(text: str, pos: int) -> int {
+    let mut p: int = pos;
+    while p < len(text) {
+        let c: str = text[p];
+        if c == " " || c == "\n" || c == "\t"
+            || c == "\r" {
+            p = p + 1;
+        } else {
+            break;
+        }
+    }
+    return p;
+}
+
+struct JStr {
+    s: str;
+    pos: int;
+    err: str;
+}
+
+// Parse a JSON string starting at the opening quote.
+// Escapes decode fully, including \u with surrogate
+// pairs; a lone surrogate keeps its codepoint (WTF-8
+// bytes) so it dumps back as the same \uXXXX. Raw
+// control characters and invalid UTF-8 are errors, as
+// in Python. A decoded NUL is the named limit.
+fn j_parse_str(text: str, pos: int) -> JStr {
+    let mut out: str = "";
+    let mut i: int = pos + 1;
+    while i < len(text) {
+        let c: str = text[i];
+        if c == "\"" {
+            return JStr { s: out, pos: i + 1, err: "" };
+        }
+        if c == "\\" {
+            if i + 1 >= len(text) {
+                return JStr { s: "", pos: i,
+                    err: j_err_at(text, i,
+                        "Unterminated string starting at")
+                };
+            }
+            let e: str = text[i + 1];
+            if e == "\"" {
+                out = out + "\"";
+                i = i + 2;
+            } else if e == "\\" {
+                out = out + "\\";
+                i = i + 2;
+            } else if e == "/" {
+                out = out + "/";
+                i = i + 2;
+            } else if e == "b" {
+                out = out + byte_str(8);
+                i = i + 2;
+            } else if e == "f" {
+                out = out + byte_str(12);
+                i = i + 2;
+            } else if e == "n" {
+                out = out + "\n";
+                i = i + 2;
+            } else if e == "r" {
+                out = out + "\r";
+                i = i + 2;
+            } else if e == "t" {
+                out = out + "\t";
+                i = i + 2;
+            } else if e == "u" {
+                let mut cp: int = 0;
+                let mut k: int = 0;
+                let mut bad: bool = false;
+                while k < 4 {
+                    if i + 2 + k >= len(text) {
+                        bad = true;
+                        break;
+                    }
+                    let hv: int = hex_digit_val(
+                        text[i + 2 + k]);
+                    if hv < 0 {
+                        bad = true;
+                        break;
+                    }
+                    cp = cp * 16 + hv;
+                    k = k + 1;
+                }
+                if bad {
+                    return JStr { s: "", pos: i,
+                        err: j_err_at(text, i + 1,
+                            "Invalid \\uXXXX escape") };
+                }
+                i = i + 6;
+                if cp >= 55296 && cp < 56320
+                    && i + 5 < len(text)
+                    && text[i] == "\\"
+                    && text[i + 1] == "u" {
+                    let mut lo: int = 0;
+                    let mut k2: int = 0;
+                    let mut bad2: bool = false;
+                    while k2 < 4 {
+                        let hv2: int = hex_digit_val(
+                            text[i + 2 + k2]);
+                        if hv2 < 0 {
+                            bad2 = true;
+                            break;
+                        }
+                        lo = lo * 16 + hv2;
+                        k2 = k2 + 1;
+                    }
+                    if !bad2 && lo >= 56320
+                        && lo < 57344 {
+                        cp = 65536 + (cp - 55296) * 1024
+                            + lo - 56320;
+                        i = i + 6;
+                    }
+                }
+                if cp == 0 {
+                    return JStr { s: "", pos: i,
+                        err: "strings containing NUL "
+                            + "are not supported" };
+                }
+                out = out + utf8_encode_cp(cp);
+            } else {
+                return JStr { s: "", pos: i,
+                    err: j_err_at(text, i,
+                        "Invalid \\escape") };
+            }
+        } else if char_at(text, i) < 32 {
+            return JStr { s: "", pos: i,
+                err: j_err_at(text, i,
+                    "Invalid control character at") };
+        } else {
+            let d: Decoded = utf8_decode_at(text, i,
+                true);
+            if !d.ok {
+                return JStr { s: "", pos: i,
+                    err: "invalid UTF-8 in JSON string "
+                        + "at byte " + itoa(i) };
+            }
+            out = out + substr(text, i, d.width);
+            i = i + d.width;
+        }
+    }
+    return JStr { s: "", pos: pos,
+        err: j_err_at(text, pos,
+            "Unterminated string starting at") };
+}
+
+// JSON number: -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?
+// [0-9]+)?, plus Python json's NaN / Infinity /
+// -Infinity. Int syntax stays int (64-bit range, the
+// named limit beyond it); fraction/exponent is float.
+fn j_parse_num(mut doc: JDoc, text: str,
+               pos: int) -> JRes {
+    let mut p: int = pos;
+    let mut neg: bool = false;
+    if p < len(text) && text[p] == "-" {
+        neg = true;
+        p = p + 1;
+        if substr(text, p, 8) == "Infinity" {
+            let a: JRes = j_add(doc, 3);
+            let mut d: JDoc = a.doc;
+            d.fval[a.id] = parse_float("-inf");
+            return JRes { doc: d, pos: p + 8,
+                id: a.id };
+        }
+    }
+    if p >= len(text) || !is_digit_c(text[p]) {
+        return j_fail(doc, text, pos, "Expecting value");
+    }
+    let int_start: int = p;
+    if text[p] == "0" {
+        p = p + 1;
+    } else {
+        while p < len(text) && is_digit_c(text[p]) {
+            p = p + 1;
+        }
+    }
+    let int_end: int = p;
+    let mut is_float: bool = false;
+    // Fraction and exponent are consumed only when
+    // complete, as the Python decoder's number regex
+    // does: "1." parses as 1 followed by extra data.
+    if p + 1 < len(text) && text[p] == "."
+        && is_digit_c(text[p + 1]) {
+        is_float = true;
+        p = p + 1;
+        while p < len(text) && is_digit_c(text[p]) {
+            p = p + 1;
+        }
+    }
+    if p < len(text)
+        && (text[p] == "e" || text[p] == "E") {
+        let mut q: int = p + 1;
+        if q < len(text)
+            && (text[q] == "+" || text[q] == "-") {
+            q = q + 1;
+        }
+        if q < len(text) && is_digit_c(text[q]) {
+            is_float = true;
+            p = q;
+            while p < len(text)
+                && is_digit_c(text[p]) {
+                p = p + 1;
+            }
+        }
+    }
+    if is_float {
+        let a2: JRes = j_add(doc, 3);
+        let mut d2: JDoc = a2.doc;
+        d2.fval[a2.id] = parse_float(
+            substr(text, pos, p - pos));
+        return JRes { doc: d2, pos: p, id: a2.id };
+    }
+    // Accumulate negatively so -9223372036854775808 fits.
+    let mut v: int = 0;
+    let mut i: int = int_start;
+    let min_int: int = -9223372036854775807 - 1;
+    while i < int_end {
+        let dig: int = char_at(text, i) - 48;
+        if v < (min_int + dig) / 10 {
+            let mut d3: JDoc = doc;
+            d3.err = "integer out of 64-bit range "
+                + "in JSON: "
+                + substr(text, pos, p - pos);
+            return JRes { doc: d3, pos: p, id: -1 };
+        }
+        v = v * 10 - dig;
+        i = i + 1;
+    }
+    if !neg {
+        if v == min_int {
+            let mut d4: JDoc = doc;
+            d4.err = "integer out of 64-bit range "
+                + "in JSON: "
+                + substr(text, pos, p - pos);
+            return JRes { doc: d4, pos: p, id: -1 };
+        }
+        v = 0 - v;
+    }
+    let a3: JRes = j_add(doc, 2);
+    let mut d5: JDoc = a3.doc;
+    d5.ival[a3.id] = v;
+    return JRes { doc: d5, pos: p, id: a3.id };
+}
+
+fn j_parse_value(mut doc: JDoc, text: str, pos: int,
+                 depth: int) -> JRes {
+    if depth > 512 {
+        let mut d0: JDoc = doc;
+        d0.err = "JSON nesting deeper than 512 levels";
+        return JRes { doc: d0, pos: pos, id: -1 };
+    }
+    let p: int = j_skip(text, pos);
+    if p >= len(text) {
+        return j_fail(doc, text, p, "Expecting value");
+    }
+    let c: str = text[p];
+    if c == "{" {
+        return j_parse_object(doc, text, p, depth);
+    }
+    if c == "[" {
+        return j_parse_array(doc, text, p, depth);
+    }
+    if c == "\"" {
+        let ks: JStr = j_parse_str(text, p);
+        if ks.err != "" {
+                    doc.err = ks.err;
+            return JRes { doc: doc, pos: ks.pos,
+                id: -1 };
+        }
+        let a: JRes = j_add(doc, 4);
+        let mut d2: JDoc = a.doc;
+        d2.sval[a.id] = ks.s;
+        return JRes { doc: d2, pos: ks.pos, id: a.id };
+    }
+    if substr(text, p, 4) == "true" {
+        let a2: JRes = j_add(doc, 1);
+        let mut d3: JDoc = a2.doc;
+        d3.bval[a2.id] = true;
+        return JRes { doc: d3, pos: p + 4, id: a2.id };
+    }
+    if substr(text, p, 5) == "false" {
+        let a3: JRes = j_add(doc, 1);
+        return JRes { doc: a3.doc, pos: p + 5,
+            id: a3.id };
+    }
+    if substr(text, p, 4) == "null" {
+        let a4: JRes = j_add(doc, 0);
+        return JRes { doc: a4.doc, pos: p + 4,
+            id: a4.id };
+    }
+    if substr(text, p, 3) == "NaN" {
+        let a5: JRes = j_add(doc, 3);
+        let mut d4: JDoc = a5.doc;
+        d4.fval[a5.id] = parse_float("nan");
+        return JRes { doc: d4, pos: p + 3, id: a5.id };
+    }
+    if substr(text, p, 8) == "Infinity" {
+        let a6: JRes = j_add(doc, 3);
+        let mut d5: JDoc = a6.doc;
+        d5.fval[a6.id] = parse_float("inf");
+        return JRes { doc: d5, pos: p + 8, id: a6.id };
+    }
+    if c == "-" || is_digit_c(c) {
+        return j_parse_num(doc, text, p);
+    }
+    return j_fail(doc, text, p, "Expecting value");
+}
+
+fn j_parse_array(mut doc: JDoc, text: str, pos: int,
+                 depth: int) -> JRes {
+    let a: JRes = j_add(doc, 5);
+    let mut d: JDoc = a.doc;
+    let arr: int = a.id;
+    let mut p: int = j_skip(text, pos + 1);
+    if p < len(text) && text[p] == "]" {
+        return JRes { doc: d, pos: p + 1, id: arr };
+    }
+    let mut last: int = -1;
+    while true {
+        let v: JRes = j_parse_value(d, text, p,
+            depth + 1);
+        d = v.doc;
+        if d.err != "" {
+            return JRes { doc: d, pos: v.pos, id: -1 };
+        }
+        if last == -1 {
+            d.first[arr] = v.id;
+        } else {
+            d.next[last] = v.id;
+        }
+        last = v.id;
+        p = j_skip(text, v.pos);
+        if p < len(text) && text[p] == "," {
+            p = p + 1;
+        } else if p < len(text) && text[p] == "]" {
+            return JRes { doc: d, pos: p + 1, id: arr };
+        } else {
+            return j_fail(d, text, p,
+                "Expecting ',' delimiter");
+        }
+    }
+    return JRes { doc: d, pos: p, id: arr };
+}
+
+fn j_parse_object(mut doc: JDoc, text: str, pos: int,
+                  depth: int) -> JRes {
+    let a: JRes = j_add(doc, 6);
+    let mut d: JDoc = a.doc;
+    let obj: int = a.id;
+    let mut p: int = j_skip(text, pos + 1);
+    if p < len(text) && text[p] == "}" {
+        return JRes { doc: d, pos: p + 1, id: obj };
+    }
+    let mut last: int = -1;
+    while true {
+        p = j_skip(text, p);
+        if p >= len(text) || text[p] != "\"" {
+            return j_fail(d, text, p,
+                "Expecting property name enclosed "
+                + "in double quotes");
+        }
+        let ks: JStr = j_parse_str(text, p);
+        if ks.err != "" {
+            d.err = ks.err;
+            return JRes { doc: d, pos: ks.pos,
+                id: -1 };
+        }
+        p = j_skip(text, ks.pos);
+        if p >= len(text) || text[p] != ":" {
+            return j_fail(d, text, p,
+                "Expecting ':' delimiter");
+        }
+        let v: JRes = j_parse_value(d, text, p + 1,
+            depth + 1);
+        d = v.doc;
+        if d.err != "" {
+            return JRes { doc: d, pos: v.pos, id: -1 };
+        }
+        d.key[v.id] = ks.s;
+        if last == -1 {
+            d.first[obj] = v.id;
+        } else {
+            d.next[last] = v.id;
+        }
+        last = v.id;
+        p = j_skip(text, v.pos);
+        if p < len(text) && text[p] == "," {
+            p = p + 1;
+        } else if p < len(text) && text[p] == "}" {
+            return JRes { doc: d, pos: p + 1, id: obj };
+        } else {
+            return j_fail(d, text, p,
+                "Expecting ',' delimiter");
+        }
+    }
+    return JRes { doc: d, pos: p, id: obj };
+}
+
+struct JParse {
+    doc: JDoc;
+    root: int;
+}
+
+fn j_parse(text: str) -> JParse {
+    // A UTF-8 BOM is the Python decoder's named error
+    // (the file is opened as UTF-8, not UTF-8-SIG).
+    if len(text) >= 3 && char_at(text, 0) == 239
+        && char_at(text, 1) == 187
+        && char_at(text, 2) == 191 {
+        let mut d0: JDoc = j_new();
+        d0.err = "Unexpected UTF-8 BOM (decode using "
+            + "utf-8-sig): line 1 column 1 (char 0)";
+        return JParse { doc: d0, root: -1 };
+    }
+    let r: JRes = j_parse_value(j_new(), text, 0, 0);
+    let mut d: JDoc = r.doc;
+    if d.err == "" {
+        let p: int = j_skip(text, r.pos);
+        if p < len(text) {
+            d.err = j_err_at(text, p, "Extra data");
+        }
+    }
+    return JParse { doc: d, root: r.id };
+}
+
+// Last member with this key, or -1: Python dicts keep
+// the last duplicate.
+fn j_get(doc: JDoc, obj: int, key: str) -> int {
+    let mut found: int = -1;
+    let mut c: int = doc.first[obj];
+    while c != -1 {
+        if doc.key[c] == key {
+            found = c;
+        }
+        c = doc.next[c];
+    }
+    return found;
+}
+
+fn j_child_count(doc: JDoc, id: int) -> int {
+    let mut n: int = 0;
+    let mut c: int = doc.first[id];
+    while c != -1 {
+        n = n + 1;
+        c = doc.next[c];
+    }
+    return n;
+}
+
+// A JSON node as a scalar Val; arrays/objects become
+// the kind-9 marker carrying the node id.
+fn j_node_val(doc: JDoc, id: int) -> Val {
+    let k: int = doc.kind[id];
+    if k == 0 { return val_null(); }
+    if k == 1 { return val_bool(doc.bval[id]); }
+    if k == 2 { return val_int(doc.ival[id]); }
+    if k == 3 { return val_float(doc.fval[id]); }
+    if k == 4 { return val_str(doc.sval[id]); }
+    let mut v: Val = val_null();
+    v.kind = 9;
+    v.aux = id;
+    if k == 5 {
+        v.s = "list";
+    } else {
+        v.s = "dict";
+    }
+    return v;
+}
+
+// --- Expression parser -------------------------------------------
+// Python-like guard/invariant/set expressions parsed to
+// an AST in the same flat node shape. kind codes:
+// 0 Expression, 1 BoolOp, 2 UnaryOp, 3 BinOp,
+// 4 Compare, 5 Name, 6 Constant, 7 Call, 8 Attribute,
+// 9 Subscript, 10 IfExp, 11 List, 12 Tuple, 13 Set,
+// 14 Dict, 15 Starred, 16 JoinedStr, 17 FormattedValue,
+// 18 Lambda, 19 ListComp, 20 SetComp, 21 DictComp,
+// 22 GeneratorExp, 23 comprehension, 24 keyword,
+// 25 Slice, 26 NamedExpr, 27 operator (name is the
+// operator's AST class name). Children are appended in
+// Python ast field order, which fixes the breadth-first
+// validation order in eval_expr below. Constructs
+// outside the whitelist still parse (calls, attributes,
+// subscripts, displays, comprehensions, lambda,
+// conditional and walrus expressions, every operator)
+// so validation can reject them by their AST class
+// name, exactly as the Python original's whitelist did,
+// instead of as a syntax error.
+
+struct Ast {
+    kind: [int];
+    op: [str];
+    name: [str];
+    vkind: [int];
+    vi: [int];
+    vf: [float];
+    vb: [bool];
+    vs: [str];
+    first: [int];
+    next: [int];
+    err: str;
+    pos: int;
+    depth: int;
+    text: str;
+}
+
+struct ARes {
+    ast: Ast;
+    id: int;
+}
+
+fn a_new(text: str) -> Ast {
+    return Ast { kind: [], op: [], name: [],
+        vkind: [], vi: [], vf: [], vb: [], vs: [],
+        first: [], next: [], err: "", pos: 0, depth: 0,
+        text: text };
+}
+
+fn a_node(mut ast: Ast, kind: int, op: str,
+          name: str) -> ARes {
+    push(ast.kind, kind);
+    push(ast.op, op);
+    push(ast.name, name);
+    push(ast.vkind, 0);
+    push(ast.vi, 0);
+    push(ast.vf, 0.0);
+    push(ast.vb, false);
+    push(ast.vs, "");
+    push(ast.first, -1);
+    push(ast.next, -1);
+    return ARes { ast: ast, id: len(ast.kind) - 1 };
+}
+
+fn a_child(mut ast: Ast, parent: int,
+           child: int) -> Ast {
+    if ast.first[parent] == -1 {
+        ast.first[parent] = child;
+    } else {
+        let mut c: int = ast.first[parent];
+        while ast.next[c] != -1 {
+            c = ast.next[c];
+        }
+        ast.next[c] = child;
+    }
+    return ast;
+}
+
+fn a_op_node(mut ast: Ast, parent: int,
+             opname: str) -> Ast {
+    let r: ARes = a_node(ast, 27, opname, opname);
+    let mut a: Ast = r.ast;
+    let child: int = r.id;
+    return a_child(a, parent, child);
+}
+
+fn a_syntax(mut ast: Ast) -> ARes {
+    if ast.err == "" {
+        ast.err = "invalid syntax in "
+            + py_repr_str(ast.text);
+    }
+    return ARes { ast: ast, id: -1 };
+}
+
+fn p_skip(mut ast: Ast) -> Ast {
+    while ast.pos < len(ast.text) {
+        let c: str = ast.text[ast.pos];
+        if c == " " || c == "\t" || c == "\n"
+            || c == "\r" || char_at(ast.text, ast.pos) == 12
+        {
+            ast.pos = ast.pos + 1;
+        } else if c == "#" {
+            while ast.pos < len(ast.text)
+                && ast.text[ast.pos] != "\n" {
+                ast.pos = ast.pos + 1;
+            }
+        } else {
+            break;
+        }
+    }
+    return ast;
+}
+
+fn p_peek(ast: Ast) -> str {
+    if ast.pos < len(ast.text) {
+        return ast.text[ast.pos];
+    }
+    return "";
+}
+
+fn p_starts(ast: Ast, s: str) -> bool {
+    return substr(ast.text, ast.pos, len(s)) == s;
+}
+
+fn is_ident_start(c: str) -> bool {
+    if c == "" { return false; }
+    if c >= "a" && c <= "z" { return true; }
+    if c >= "A" && c <= "Z" { return true; }
+    if c == "_" { return true; }
+    return char_at(c, 0) >= 128;
+}
+
+fn is_ident_char(c: str) -> bool {
+    return is_ident_start(c) || is_digit_c(c);
+}
+
+// The word at the cursor, or "" if the cursor is not at
+// an identifier. Does not advance.
+fn p_word(ast: Ast) -> str {
+    let mut end: int = ast.pos;
+    while end < len(ast.text)
+        && is_ident_char(ast.text[end]) {
+        end = end + 1;
+    }
+    if end == ast.pos { return ""; }
+    return substr(ast.text, ast.pos, end - ast.pos);
+}
+
+fn is_keyword(w: str) -> bool {
+    return w == "and" || w == "or" || w == "not"
+        || w == "in" || w == "is" || w == "if"
+        || w == "else" || w == "elif" || w == "lambda"
+        || w == "for" || w == "while" || w == "yield"
+        || w == "await" || w == "async" || w == "def"
+        || w == "class" || w == "return" || w == "import"
+        || w == "from" || w == "as" || w == "pass"
+        || w == "raise" || w == "try" || w == "except"
+        || w == "finally" || w == "with" || w == "break"
+        || w == "continue" || w == "del" || w == "global"
+        || w == "nonlocal" || w == "assert";
+}
+
+// Consume an expected punctuation token.
+fn p_expect(mut ast: Ast, tok: str) -> Ast {
+    let mut a: Ast = p_skip(ast);
+    if substr(a.text, a.pos, len(tok)) == tok {
+        a.pos = a.pos + len(tok);
+        return a;
+    }
+    let r: ARes = a_syntax(a);
+    return r.ast;
+}
+
+fn p_enter(mut ast: Ast) -> Ast {
+    ast.depth = ast.depth + 1;
+    if ast.depth > 200 && ast.err == "" {
+        ast.err = "expression nested too deeply in "
+            + py_repr_str(ast.text);
+    }
+    return ast;
+}
+
+fn p_leave(mut ast: Ast) -> Ast {
+    ast.depth = ast.depth - 1;
+    return ast;
+}
+
+// Number literal at the cursor: decimal / hex / octal /
+// binary ints with underscores, floats, imaginary
+// suffix. Leading-zero decimals are a syntax error, as
+// in Python.
+fn p_number(mut ast: Ast) -> ARes {
+    let start: int = ast.pos;
+    let mut is_float: bool = false;
+    let mut base: int = 10;
+    if p_starts(ast, "0x") || p_starts(ast, "0X") {
+        base = 16;
+        ast.pos = ast.pos + 2;
+    } else if p_starts(ast, "0o") || p_starts(ast, "0O") {
+        base = 8;
+        ast.pos = ast.pos + 2;
+    } else if p_starts(ast, "0b") || p_starts(ast, "0B") {
+        base = 2;
+        ast.pos = ast.pos + 2;
+    }
+    let mut saw_digit: bool = false;
+    let mut clean: str = "";
+    if base != 10 {
+        while ast.pos < len(ast.text) {
+            let c: str = ast.text[ast.pos];
+            if c == "_" {
+                ast.pos = ast.pos + 1;
+            } else if hex_digit_val(c) >= 0
+                && hex_digit_val(c) < base {
+                saw_digit = true;
+                clean = clean + c;
+                ast.pos = ast.pos + 1;
+            } else {
+                break;
+            }
+        }
+        if !saw_digit {
+            return a_syntax(ast);
+        }
+    } else {
+        let mut int_digits: str = "";
+        while ast.pos < len(ast.text)
+            && (is_digit_c(ast.text[ast.pos])
+                || ast.text[ast.pos] == "_") {
+            if ast.text[ast.pos] != "_" {
+                int_digits = int_digits + ast.text[ast.pos];
+                saw_digit = true;
+            }
+            clean = clean + ast.text[ast.pos];
+            ast.pos = ast.pos + 1;
+        }
+        if len(int_digits) > 1
+            && substr(int_digits, 0, 1) == "0" {
+            return a_syntax(ast);
+        }
+        if ast.pos < len(ast.text) && ast.text[ast.pos] == "."
+            && !(ast.pos + 1 < len(ast.text)
+                && ast.text[ast.pos + 1] == ".") {
+            // A '.' only joins the number when it is not
+            // an attribute access on an int literal
+            // (1 .real is a float in Python; 1.real is
+            // too). Python lexes 1. as a float always.
+            is_float = true;
+            clean = clean + ".";
+            ast.pos = ast.pos + 1;
+            while ast.pos < len(ast.text)
+                && (is_digit_c(ast.text[ast.pos])
+                    || ast.text[ast.pos] == "_") {
+                if ast.text[ast.pos] != "_" {
+                    saw_digit = true;
+                }
+                clean = clean + ast.text[ast.pos];
+                ast.pos = ast.pos + 1;
+            }
+        }
+        if ast.pos < len(ast.text)
+            && (ast.text[ast.pos] == "e"
+                || ast.text[ast.pos] == "E") {
+            let mut q: int = ast.pos + 1;
+            if q < len(ast.text)
+                && (ast.text[q] == "+"
+                    || ast.text[q] == "-") {
+                q = q + 1;
+            }
+            if q < len(ast.text)
+                && is_digit_c(ast.text[q]) {
+                is_float = true;
+                clean = clean
+                    + substr(ast.text, ast.pos, q - ast.pos);
+                ast.pos = q;
+                while ast.pos < len(ast.text)
+                    && (is_digit_c(ast.text[ast.pos])
+                        || ast.text[ast.pos] == "_") {
+                    clean = clean + ast.text[ast.pos];
+                    ast.pos = ast.pos + 1;
+                }
+            } else if saw_digit {
+                return a_syntax(ast);
+            }
+        }
+        if !saw_digit {
+            return a_syntax(ast);
+        }
+        clean = strip_underscores(clean);
+    }
+    let mut imaginary: bool = false;
+    if ast.pos < len(ast.text)
+        && (ast.text[ast.pos] == "j"
+            || ast.text[ast.pos] == "J") {
+        imaginary = true;
+        ast.pos = ast.pos + 1;
+    }
+    if ast.pos < len(ast.text)
+        && is_ident_char(ast.text[ast.pos]) {
+        return a_syntax(ast);
+    }
+    let r: ARes = a_node(ast, 6, "", "");
+    ast = r.ast;
+    if imaginary {
+        ast.vkind[r.id] = 6;
+        ast.vs[r.id] = substr(ast.text, start, ast.pos - start);
+        return ARes { ast: ast, id: r.id };
+    }
+    if is_float {
+        ast.vkind[r.id] = 3;
+        ast.vf[r.id] = parse_float(clean);
+        return ARes { ast: ast, id: r.id };
+    }
+    // Int: accumulate negatively, flag beyond-64-bit.
+    let min_int: int = -9223372036854775807 - 1;
+    let mut v: int = 0;
+    let mut over: bool = false;
+    let mut i: int = 0;
+    while i < len(clean) {
+        let dig: int = hex_digit_val(clean[i]);
+        if !over {
+            if v < (min_int + dig) / base {
+                over = true;
+            } else {
+                v = v * base - dig;
+            }
+        }
+        i = i + 1;
+    }
+    if over || v == min_int {
+        // Magnitude at or beyond 2^63: only exactly
+        // 2^63 can still become INT_MIN under unary -.
+        ast.vkind[r.id] = 8;
+        ast.vs[r.id] = substr(ast.text, start, ast.pos - start);
+        if v == min_int && !over {
+            ast.vi[r.id] = 1;
+        }
+        return ARes { ast: ast, id: r.id };
+    }
+    ast.vkind[r.id] = 2;
+    ast.vi[r.id] = 0 - v;
+    return ARes { ast: ast, id: r.id };
+}
+
+fn strip_underscores(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        if s[i] != "_" {
+            out = out + s[i];
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+struct StrLit {
+    s: str;
+    pos: int;
+    err: str;
+    is_bytes: bool;
+    is_fstring: bool;
+}
+
+// Decode one Python string literal at the cursor
+// (prefixes r/b/f/u, single or triple quotes). The
+// caller has checked a quote follows the prefix.
+fn p_string_lit(ast: Ast) -> StrLit {
+    let text: str = ast.text;
+    let mut p: int = ast.pos;
+    let mut raw: bool = false;
+    let mut is_bytes: bool = false;
+    let mut is_f: bool = false;
+    while p < len(text) && text[p] != "'"
+        && text[p] != "\"" {
+        let c: str = text[p];
+        if c == "r" || c == "R" { raw = true; }
+        if c == "b" || c == "B" { is_bytes = true; }
+        if c == "f" || c == "F" { is_f = true; }
+        p = p + 1;
+    }
+    let qchar: str = text[p];
+    let mut triple: bool = false;
+    if substr(text, p, 3) == qchar + qchar + qchar {
+        triple = true;
+        p = p + 3;
+    } else {
+        p = p + 1;
+    }
+    if is_f {
+        return p_fstring_scan(text, p, qchar, triple,
+            raw);
+    }
+    let mut out: str = "";
+    while p < len(text) {
+        if triple
+            && substr(text, p, 3)
+                == qchar + qchar + qchar {
+            return StrLit { s: out, pos: p + 3,
+                err: "", is_bytes: is_bytes,
+                is_fstring: false };
+        }
+        let c: str = text[p];
+        if !triple && c == qchar {
+            return StrLit { s: out, pos: p + 1,
+                err: "", is_bytes: is_bytes,
+                is_fstring: false };
+        }
+        if !triple && c == "\n" {
+            return StrLit { s: "", pos: p,
+                err: "syntax", is_bytes: is_bytes,
+                is_fstring: false };
+        }
+        if c == "\\" && p + 1 < len(text) {
+            let e: str = text[p + 1];
+            if raw {
+                // Raw: backslash stays, but a backslash
+                // before the quote still keeps the
+                // string open.
+                out = out + "\\" + e;
+                p = p + 2;
+            } else if e == "\n" {
+                p = p + 2;
+            } else if e == "n" {
+                out = out + "\n";
+                p = p + 2;
+            } else if e == "r" {
+                out = out + "\r";
+                p = p + 2;
+            } else if e == "t" {
+                out = out + "\t";
+                p = p + 2;
+            } else if e == "a" {
+                out = out + byte_str(7);
+                p = p + 2;
+            } else if e == "b" {
+                out = out + byte_str(8);
+                p = p + 2;
+            } else if e == "f" {
+                out = out + byte_str(12);
+                p = p + 2;
+            } else if e == "v" {
+                out = out + byte_str(11);
+                p = p + 2;
+            } else if e == "\\" || e == "'"
+                || e == "\"" {
+                out = out + e;
+                p = p + 2;
+            } else if e >= "0" && e <= "7" {
+                let mut v: int = 0;
+                let mut k: int = 0;
+                while k < 3 && p + 1 + k < len(text)
+                    && text[p + 1 + k] >= "0"
+                    && text[p + 1 + k] <= "7" {
+                    v = v * 8
+                        + char_at(text, p + 1 + k) - 48;
+                    k = k + 1;
+                }
+                if v == 0 {
+                    return StrLit { s: "", pos: p,
+                        err: "nul", is_bytes: is_bytes,
+                        is_fstring: false };
+                }
+                if is_bytes {
+                    out = out + byte_str(v % 256);
+                } else {
+                    out = out + utf8_encode_cp(v);
+                }
+                p = p + 1 + k;
+            } else if e == "x" {
+                if p + 3 >= len(text)
+                    || hex_digit_val(text[p + 2]) < 0
+                    || hex_digit_val(text[p + 3]) < 0 {
+                    return StrLit { s: "", pos: p,
+                        err: "syntax",
+                        is_bytes: is_bytes,
+                        is_fstring: false };
+                }
+                let v2: int = hex_digit_val(text[p + 2])
+                    * 16 + hex_digit_val(text[p + 3]);
+                if v2 == 0 {
+                    return StrLit { s: "", pos: p,
+                        err: "nul", is_bytes: is_bytes,
+                        is_fstring: false };
+                }
+                if is_bytes {
+                    out = out + byte_str(v2);
+                } else {
+                    out = out + utf8_encode_cp(v2);
+                }
+                p = p + 4;
+            } else if (e == "u" || e == "U")
+                && !is_bytes {
+                let mut ndig: int = 4;
+                if e == "U" { ndig = 8; }
+                let mut v3: int = 0;
+                let mut k3: int = 0;
+                let mut bad: bool = false;
+                while k3 < ndig {
+                    if p + 2 + k3 >= len(text)
+                        || hex_digit_val(
+                            text[p + 2 + k3]) < 0 {
+                        bad = true;
+                        break;
+                    }
+                    v3 = v3 * 16 + hex_digit_val(
+                        text[p + 2 + k3]);
+                    k3 = k3 + 1;
+                }
+                if bad || v3 > 1114111 {
+                    return StrLit { s: "", pos: p,
+                        err: "syntax",
+                        is_bytes: is_bytes,
+                        is_fstring: false };
+                }
+                if v3 == 0 {
+                    return StrLit { s: "", pos: p,
+                        err: "nul", is_bytes: is_bytes,
+                        is_fstring: false };
+                }
+                out = out + utf8_encode_cp(v3);
+                p = p + 2 + ndig;
+            } else if e == "N" && !is_bytes {
+                return StrLit { s: "", pos: p,
+                    err: "named-escape",
+                    is_bytes: is_bytes,
+                    is_fstring: false };
+            } else {
+                // Unknown escape: Python keeps both
+                // characters.
+                out = out + "\\" + e;
+                p = p + 2;
+            }
+        } else {
+            let d: Decoded = utf8_decode_at(text, p,
+                true);
+            if !d.ok {
+                return StrLit { s: "", pos: p,
+                    err: "syntax", is_bytes: is_bytes,
+                    is_fstring: false };
+            }
+            out = out + substr(text, p, d.width);
+            p = p + d.width;
+        }
+    }
+    return StrLit { s: "", pos: p, err: "syntax",
+        is_bytes: is_bytes, is_fstring: false };
+}
+
+// Scan an f-string body to its closing quote, checking
+// brace balance and that each replacement field's
+// expression parses. The JoinedStr node is rejected by
+// validation regardless; this only keeps syntax errors
+// ahead of the whitelist rejection, as Python does.
+fn p_fstring_scan(text: str, start: int, qchar: str,
+                  triple: bool, raw: bool) -> StrLit {
+    let mut p: int = start;
+    while p < len(text) {
+        if triple
+            && substr(text, p, 3)
+                == qchar + qchar + qchar {
+            return StrLit { s: "", pos: p + 3, err: "",
+                is_bytes: false, is_fstring: true };
+        }
+        let c: str = text[p];
+        if !triple && c == qchar {
+            return StrLit { s: "", pos: p + 1, err: "",
+                is_bytes: false, is_fstring: true };
+        }
+        if !triple && c == "\n" {
+            return StrLit { s: "", pos: p,
+                err: "syntax", is_bytes: false,
+                is_fstring: true };
+        }
+        if c == "\\" && !raw && p + 1 < len(text) {
+            p = p + 2;
+        } else if c == "{" {
+            if p + 1 < len(text) && text[p + 1] == "{" {
+                p = p + 2;
+            } else {
+                let close: int = fstring_field_end(
+                    text, p + 1);
+                if close < 0 {
+                    return StrLit { s: "", pos: p,
+                        err: "syntax", is_bytes: false,
+                        is_fstring: true };
+                }
+                let inner: str = substr(text, p + 1,
+                    close - p - 1);
+                if !fstring_field_ok(inner) {
+                    return StrLit { s: "", pos: p,
+                        err: "syntax", is_bytes: false,
+                        is_fstring: true };
+                }
+                p = close + 1;
+            }
+        } else if c == "}" {
+            if p + 1 < len(text) && text[p + 1] == "}" {
+                p = p + 2;
+            } else {
+                return StrLit { s: "", pos: p,
+                    err: "syntax", is_bytes: false,
+                    is_fstring: true };
+            }
+        } else {
+            p = p + 1;
+        }
+    }
+    return StrLit { s: "", pos: p, err: "syntax",
+        is_bytes: false, is_fstring: true };
+}
+
+// Index of the '}' closing a replacement field whose
+// content starts at start, or -1. Brackets and string
+// literals inside are skipped.
+fn fstring_field_end(text: str, start: int) -> int {
+    let mut depth: int = 0;
+    let mut p: int = start;
+    while p < len(text) {
+        let c: str = text[p];
+        if c == "'" || c == "\"" {
+            let lit: StrLit = p_string_lit(
+                a_new(substr(text, p, len(text) - p)));
+            if lit.err != "" && lit.err != "nul"
+                && lit.err != "named-escape" {
+                return -1;
+            }
+            p = p + lit.pos;
+        } else if c == "(" || c == "[" || c == "{" {
+            depth = depth + 1;
+            p = p + 1;
+        } else if c == ")" || c == "]" {
+            depth = depth - 1;
+            p = p + 1;
+        } else if c == "}" {
+            if depth == 0 {
+                return p;
+            }
+            depth = depth - 1;
+            p = p + 1;
+        } else {
+            p = p + 1;
+        }
+    }
+    return -1;
+}
+
+// A replacement field: expression [!conversion]
+// [:format-spec]; the format spec may nest fields.
+fn fstring_field_ok(inner: str) -> bool {
+    let mut depth: int = 0;
+    let mut p: int = 0;
+    let mut split: int = -1;
+    while p < len(inner) {
+        let c: str = inner[p];
+        if c == "'" || c == "\"" {
+            let lit: StrLit = p_string_lit(
+                a_new(substr(inner, p, len(inner) - p)));
+            if lit.pos <= 0 {
+                return false;
+            }
+            p = p + lit.pos;
+        } else if c == "(" || c == "[" || c == "{" {
+            depth = depth + 1;
+            p = p + 1;
+        } else if c == ")" || c == "]" || c == "}" {
+            depth = depth - 1;
+            p = p + 1;
+        } else if depth == 0 && c == ":"
+            && !(p + 1 < len(inner)
+                && inner[p + 1] == "=") {
+            split = p;
+            break;
+        } else if depth == 0 && c == "!"
+            && !(p + 1 < len(inner)
+                && inner[p + 1] == "=") {
+            split = p;
+            break;
+        } else {
+            p = p + 1;
+        }
+    }
+    let mut expr_text: str = inner;
+    if split >= 0 {
+        expr_text = substr(inner, 0, split);
+    }
+    // A trailing '=' (debug f-string) is not part of
+    // the expression.
+    let mut trimmed: str = expr_text;
+    while len(trimmed) > 0
+        && (substr(trimmed, len(trimmed) - 1, 1) == " "
+            || substr(trimmed, len(trimmed) - 1, 1)
+                == "\t") {
+        trimmed = substr(trimmed, 0, len(trimmed) - 1);
+    }
+    if len(trimmed) > 0
+        && substr(trimmed, len(trimmed) - 1, 1) == "="
+        && !(len(trimmed) > 1
+            && (substr(trimmed, len(trimmed) - 2, 1)
+                    == "="
+                || substr(trimmed, len(trimmed) - 2, 1)
+                    == "!"
+                || substr(trimmed, len(trimmed) - 2, 1)
+                    == "<"
+                || substr(trimmed, len(trimmed) - 2, 1)
+                    == ">")) {
+        expr_text = substr(trimmed, 0, len(trimmed) - 1);
+    }
+    let sub: ARes = parse_expression_text(expr_text);
+    return sub.ast.err == "";
+}
+
+// True when the cursor is at a string literal (optional
+// prefix letters then a quote).
+fn p_at_string(ast: Ast) -> bool {
+    let mut p: int = ast.pos;
+    let mut letters: int = 0;
+    while p < len(ast.text) && letters < 3 {
+        let c: str = ast.text[p];
+        if c == "r" || c == "R" || c == "b" || c == "B"
+            || c == "f" || c == "F" || c == "u"
+            || c == "U" {
+            p = p + 1;
+            letters = letters + 1;
+        } else {
+            break;
+        }
+    }
+    if p >= len(ast.text) {
+        return false;
+    }
+    let q: str = ast.text[p];
+    if q != "'" && q != "\"" {
+        return false;
+    }
+    // Validate the prefix combination.
+    let prefix: str = substr(ast.text, ast.pos,
+        p - ast.pos);
+    let mut i: int = 0;
+    let mut nr: int = 0;
+    let mut nb: int = 0;
+    let mut nf: int = 0;
+    let mut nu: int = 0;
+    while i < len(prefix) {
+        let c2: str = prefix[i];
+        if c2 == "r" || c2 == "R" { nr = nr + 1; }
+        if c2 == "b" || c2 == "B" { nb = nb + 1; }
+        if c2 == "f" || c2 == "F" { nf = nf + 1; }
+        if c2 == "u" || c2 == "U" { nu = nu + 1; }
+        i = i + 1;
+    }
+    if nr > 1 || nb > 1 || nf > 1 || nu > 1 {
+        return false;
+    }
+    if nb == 1 && (nf == 1 || nu == 1) {
+        return false;
+    }
+    if nf == 1 && nu == 1 {
+        return false;
+    }
+    return true;
+}
+
+// String atom, with adjacent-literal concatenation.
+fn p_string_atom(mut ast: Ast) -> ARes {
+    let mut out: str = "";
+    let mut is_bytes: bool = false;
+    let mut is_f: bool = false;
+    let mut first: bool = true;
+    while true {
+        let lit: StrLit = p_string_lit(ast);
+        if lit.err == "nul" {
+            ast.err = "strings containing NUL are not "
+                + "supported in " + py_repr_str(ast.text);
+            return ARes { ast: ast, id: -1 };
+        }
+        if lit.err == "named-escape" {
+            ast.err = "\\N escapes are not supported in "
+                + py_repr_str(ast.text);
+            return ARes { ast: ast, id: -1 };
+        }
+        if lit.err != "" {
+            return a_syntax(ast);
+        }
+        if first {
+            is_bytes = lit.is_bytes;
+            is_f = lit.is_fstring;
+            first = false;
+        } else if lit.is_bytes != is_bytes
+            && !lit.is_fstring && !is_f {
+            return a_syntax(ast);
+        }
+        if lit.is_fstring {
+            is_f = true;
+        }
+        out = out + lit.s;
+        ast.pos = lit.pos;
+        let save: int = ast.pos;
+        ast = p_skip(ast);
+        if !p_at_string(ast) {
+            ast.pos = save;
+            break;
+        }
+    }
+    if is_f {
+        return a_node(ast, 16, "", "");
+    }
+    let r: ARes = a_node(ast, 6, "", "");
+    ast = r.ast;
+    if is_bytes {
+        ast.vkind[r.id] = 5;
+    } else {
+        ast.vkind[r.id] = 4;
+    }
+    ast.vs[r.id] = out;
+    return ARes { ast: ast, id: r.id };
+}
+
+// Grammar, loosest first: lambda / conditional /
+// walrus, or, and, not, comparison, bitwise or / xor /
+// and, shift, additive, multiplicative, factor
+// (unary), power, trailers, atom. Python precedence
+// and associativity throughout, including -2**2
+// parsing as -(2**2) and chained comparisons.
+
+fn parse_expr(mut ast: Ast) -> ARes {
+    let mut a: Ast = p_skip(ast);
+    if a.err != "" {
+        return ARes { ast: a, id: -1 };
+    }
+    if p_word(a) == "lambda" {
+        return parse_lambda(a);
+    }
+    // Walrus: NAME := expression.
+    let w: str = p_word(a);
+    if w != "" && !is_keyword(w) {
+        let mut q: int = a.pos + len(w);
+        while q < len(a.text)
+            && (a.text[q] == " " || a.text[q] == "\t") {
+            q = q + 1;
+        }
+        if substr(a.text, q, 2) == ":=" {
+            let name_r: ARes = a_node(a, 5, "", w);
+            a = name_r.ast;
+            a.pos = q + 2;
+            let val_r: ARes = parse_expr(a);
+            a = val_r.ast;
+            if a.err != "" {
+                return ARes { ast: a, id: -1 };
+            }
+            let node_r: ARes = a_node(a, 26, "", "");
+            a = node_r.ast;
+            a = a_child(a, node_r.id, name_r.id);
+            a = a_child(a, node_r.id, val_r.id);
+            return ARes { ast: a, id: node_r.id };
+        }
+    }
+    let body_r: ARes = parse_or(a);
+    a = body_r.ast;
+    if a.err != "" {
+        return ARes { ast: a, id: -1 };
+    }
+    a = p_skip(a);
+    if p_word(a) == "if" {
+        a.pos = a.pos + 2;
+        let test_r: ARes = parse_or(a);
+        a = test_r.ast;
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        a = p_skip(a);
+        if p_word(a) != "else" {
+            return a_syntax(a);
+        }
+        a.pos = a.pos + 4;
+        let else_r: ARes = parse_expr(a);
+        a = else_r.ast;
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        let node_r2: ARes = a_node(a, 10, "", "");
+        a = node_r2.ast;
+        a = a_child(a, node_r2.id, test_r.id);
+        a = a_child(a, node_r2.id, body_r.id);
+        a = a_child(a, node_r2.id, else_r.id);
+        return ARes { ast: a, id: node_r2.id };
+    }
+    return ARes { ast: a, id: body_r.id };
+}
+
+fn parse_lambda(mut ast: Ast) -> ARes {
+    ast.pos = ast.pos + 6;
+    // Parameters are scanned loosely to the ':' at
+    // bracket depth zero; the Lambda node is rejected
+    // by validation before its children are examined,
+    // and the body still parses for syntax errors.
+    let mut depth: int = 0;
+    let mut found: bool = false;
+    while ast.pos < len(ast.text) {
+        let c: str = ast.text[ast.pos];
+        if c == "'" || c == "\"" {
+            let lit: StrLit = p_string_lit(ast);
+            if lit.pos <= ast.pos {
+                return a_syntax(ast);
+            }
+            ast.pos = lit.pos;
+        } else if c == "(" || c == "[" || c == "{" {
+            depth = depth + 1;
+            ast.pos = ast.pos + 1;
+        } else if c == ")" || c == "]" || c == "}" {
+            if depth == 0 {
+                break;
+            }
+            depth = depth - 1;
+            ast.pos = ast.pos + 1;
+        } else if c == ":" && depth == 0 {
+            found = true;
+            ast.pos = ast.pos + 1;
+            break;
+        } else {
+            ast.pos = ast.pos + 1;
+        }
+    }
+    if !found {
+        return a_syntax(ast);
+    }
+    let body_r: ARes = parse_expr(ast);
+    ast = body_r.ast;
+    if ast.err != "" {
+        return ARes { ast: ast, id: -1 };
+    }
+    let node_r: ARes = a_node(ast, 18, "", "");
+    ast = node_r.ast;
+    ast = a_child(ast, node_r.id, body_r.id);
+    return ARes { ast: ast, id: node_r.id };
+}
+
+fn parse_or(mut ast: Ast) -> ARes {
+    return parse_bool_op(ast, true);
+}
+
+fn parse_and(mut ast: Ast) -> ARes {
+    return parse_bool_op(ast, false);
+}
+
+fn parse_bool_op(mut ast: Ast, is_or: bool) -> ARes {
+    let mut word: str = "and";
+    let mut opname: str = "And";
+    if is_or {
+        word = "or";
+        opname = "Or";
+    }
+    let first_r: ARes = parse_bool_operand(ast, is_or);
+    ast = first_r.ast;
+    if ast.err != "" {
+        return ARes { ast: ast, id: -1 };
+    }
+    let mut values: [int] = [first_r.id];
+    while true {
+        ast = p_skip(ast);
+        if p_word(ast) != word {
+            break;
+        }
+        ast.pos = ast.pos + len(word);
+        let next_r: ARes = parse_bool_operand(ast, is_or);
+        ast = next_r.ast;
+        if ast.err != "" {
+            return ARes { ast: ast, id: -1 };
+        }
+        push(values, next_r.id);
+    }
+    if len(values) == 1 {
+        return ARes { ast: ast, id: values[0] };
+    }
+    let node_r: ARes = a_node(ast, 1, opname, "");
+    ast = node_r.ast;
+    ast = a_op_node(ast, node_r.id, opname);
+    let mut i: int = 0;
+    while i < len(values) {
+        ast = a_child(ast, node_r.id, values[i]);
+        i = i + 1;
+    }
+    return ARes { ast: ast, id: node_r.id };
+}
+
+fn parse_bool_operand(mut ast: Ast,
+                      is_or: bool) -> ARes {
+    if is_or {
+        return parse_and(ast);
+    }
+    return parse_not(ast);
+}
+
+fn parse_not(mut ast: Ast) -> ARes {
+    let mut a: Ast = p_skip(ast);
+    if p_word(a) == "not" {
+        a.pos = a.pos + 3;
+        a = p_enter(a);
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        let operand_r: ARes = parse_not(a);
+        a = p_leave(operand_r.ast);
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        let node_r: ARes = a_node(a, 2, "Not", "");
+        a = node_r.ast;
+        a = a_op_node(a, node_r.id, "Not");
+        a = a_child(a, node_r.id, operand_r.id);
+        return ARes { ast: a, id: node_r.id };
+    }
+    return parse_comparison(a);
+}
+
+fn parse_comparison(mut ast: Ast) -> ARes {
+    let left_r: ARes = parse_bitor(ast);
+    ast = left_r.ast;
+    if ast.err != "" {
+        return ARes { ast: ast, id: -1 };
+    }
+    let mut ops: [str] = [];
+    let mut comps: [int] = [];
+    while true {
+        ast = p_skip(ast);
+        let mut opname: str = "";
+        let w: str = p_word(ast);
+        if p_starts(ast, "==") {
+            opname = "Eq";
+            ast.pos = ast.pos + 2;
+        } else if p_starts(ast, "!=") {
+            opname = "NotEq";
+            ast.pos = ast.pos + 2;
+        } else if p_starts(ast, "<=") {
+            opname = "LtE";
+            ast.pos = ast.pos + 2;
+        } else if p_starts(ast, ">=") {
+            opname = "GtE";
+            ast.pos = ast.pos + 2;
+        } else if p_peek(ast) == "<" {
+            opname = "Lt";
+            ast.pos = ast.pos + 1;
+        } else if p_peek(ast) == ">" {
+            opname = "Gt";
+            ast.pos = ast.pos + 1;
+        } else if w == "in" {
+            opname = "In";
+            ast.pos = ast.pos + 2;
+        } else if w == "is" {
+            ast.pos = ast.pos + 2;
+            ast = p_skip(ast);
+            if p_word(ast) == "not" {
+                opname = "IsNot";
+                ast.pos = ast.pos + 3;
+            } else {
+                opname = "Is";
+            }
+        } else if w == "not" {
+            let save: int = ast.pos;
+            ast.pos = ast.pos + 3;
+            ast = p_skip(ast);
+            if p_word(ast) == "in" {
+                opname = "NotIn";
+                ast.pos = ast.pos + 2;
+            } else {
+                ast.pos = save;
+                break;
+            }
+        } else {
+            break;
+        }
+        let comp_r: ARes = parse_bitor(ast);
+        ast = comp_r.ast;
+        if ast.err != "" {
+            return ARes { ast: ast, id: -1 };
+        }
+        push(ops, opname);
+        push(comps, comp_r.id);
+    }
+    if len(ops) == 0 {
+        return ARes { ast: ast, id: left_r.id };
+    }
+    let node_r: ARes = a_node(ast, 4, "", "");
+    ast = node_r.ast;
+    ast = a_child(ast, node_r.id, left_r.id);
+    let mut i: int = 0;
+    while i < len(ops) {
+        ast = a_op_node(ast, node_r.id, ops[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(comps) {
+        ast = a_child(ast, node_r.id, comps[i]);
+        i = i + 1;
+    }
+    return ARes { ast: ast, id: node_r.id };
+}
+
+// Binary operator levels below comparison. level:
+// 0 |, 1 ^, 2 &, 3 shift, 4 +-, 5 */@//%.
+fn parse_bitor(mut ast: Ast) -> ARes {
+    return parse_bin_level(ast, 0);
+}
+
+fn parse_bin_level(mut ast: Ast, level: int) -> ARes {
+    let left_r: ARes = parse_bin_operand(ast, level);
+    ast = left_r.ast;
+    if ast.err != "" {
+        return ARes { ast: ast, id: -1 };
+    }
+    let mut left: int = left_r.id;
+    while true {
+        ast = p_skip(ast);
+        let mut opname: str = "";
+        let mut oplen: int = 0;
+        if level == 0 && p_peek(ast) == "|"
+            && !p_starts(ast, "||") {
+            opname = "BitOr";
+            oplen = 1;
+        } else if level == 1 && p_peek(ast) == "^" {
+            opname = "BitXor";
+            oplen = 1;
+        } else if level == 2 && p_peek(ast) == "&"
+            && !p_starts(ast, "&&") {
+            opname = "BitAnd";
+            oplen = 1;
+        } else if level == 3 && p_starts(ast, "<<") {
+            opname = "LShift";
+            oplen = 2;
+        } else if level == 3 && p_starts(ast, ">>") {
+            opname = "RShift";
+            oplen = 2;
+        } else if level == 4 && p_peek(ast) == "+" {
+            opname = "Add";
+            oplen = 1;
+        } else if level == 4 && p_peek(ast) == "-" {
+            opname = "Sub";
+            oplen = 1;
+        } else if level == 5 && p_starts(ast, "//") {
+            opname = "FloorDiv";
+            oplen = 2;
+        } else if level == 5 && p_peek(ast) == "*"
+            && !p_starts(ast, "**") {
+            opname = "Mult";
+            oplen = 1;
+        } else if level == 5 && p_peek(ast) == "@" {
+            opname = "MatMult";
+            oplen = 1;
+        } else if level == 5 && p_peek(ast) == "/" {
+            opname = "Div";
+            oplen = 1;
+        } else if level == 5 && p_peek(ast) == "%" {
+            opname = "Mod";
+            oplen = 1;
+        } else {
+            break;
+        }
+        ast.pos = ast.pos + oplen;
+        let right_r: ARes = parse_bin_operand(ast, level);
+        ast = right_r.ast;
+        if ast.err != "" {
+            return ARes { ast: ast, id: -1 };
+        }
+        let node_r: ARes = a_node(ast, 3, opname, "");
+        ast = node_r.ast;
+        ast = a_child(ast, node_r.id, left);
+        ast = a_op_node(ast, node_r.id, opname);
+        ast = a_child(ast, node_r.id, right_r.id);
+        left = node_r.id;
+    }
+    return ARes { ast: ast, id: left };
+}
+
+fn parse_bin_operand(mut ast: Ast,
+                     level: int) -> ARes {
+    if level < 5 {
+        return parse_bin_level(ast, level + 1);
+    }
+    return parse_factor(ast);
+}
+
+fn parse_factor(mut ast: Ast) -> ARes {
+    let mut a: Ast = p_skip(ast);
+    let c: str = p_peek(a);
+    if c == "+" || c == "-" || c == "~" {
+        let mut opname: str = "USub";
+        if c == "+" { opname = "UAdd"; }
+        if c == "~" { opname = "Invert"; }
+        a.pos = a.pos + 1;
+        a = p_enter(a);
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        let operand_r: ARes = parse_factor(a);
+        a = p_leave(operand_r.ast);
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        let node_r: ARes = a_node(a, 2, opname, "");
+        a = node_r.ast;
+        a = a_op_node(a, node_r.id, opname);
+        a = a_child(a, node_r.id, operand_r.id);
+        return ARes { ast: a, id: node_r.id };
+    }
+    return parse_power(a);
+}
+
+fn parse_power(mut ast: Ast) -> ARes {
+    let base_r: ARes = parse_atom_trailers(ast);
+    ast = base_r.ast;
+    if ast.err != "" {
+        return ARes { ast: ast, id: -1 };
+    }
+    ast = p_skip(ast);
+    if p_starts(ast, "**") {
+        ast.pos = ast.pos + 2;
+        ast = p_enter(ast);
+        if ast.err != "" {
+            return ARes { ast: ast, id: -1 };
+        }
+        let exp_r: ARes = parse_factor(ast);
+        ast = p_leave(exp_r.ast);
+        if ast.err != "" {
+            return ARes { ast: ast, id: -1 };
+        }
+        let node_r: ARes = a_node(ast, 3, "Pow", "");
+        ast = node_r.ast;
+        ast = a_child(ast, node_r.id, base_r.id);
+        ast = a_op_node(ast, node_r.id, "Pow");
+        ast = a_child(ast, node_r.id, exp_r.id);
+        return ARes { ast: ast, id: node_r.id };
+    }
+    return ARes { ast: ast, id: base_r.id };
+}
+
+fn parse_atom_trailers(mut ast: Ast) -> ARes {
+    let atom_r: ARes = parse_atom(ast);
+    ast = atom_r.ast;
+    if ast.err != "" {
+        return ARes { ast: ast, id: -1 };
+    }
+    let mut node: int = atom_r.id;
+    while true {
+        let save: int = ast.pos;
+        ast = p_skip(ast);
+        let c: str = p_peek(ast);
+        if c == "." && !p_starts(ast, "...") {
+            ast.pos = ast.pos + 1;
+            ast = p_skip(ast);
+            let w: str = p_word(ast);
+            if w == "" {
+                return a_syntax(ast);
+            }
+            ast.pos = ast.pos + len(w);
+            let node_r: ARes = a_node(ast, 8, "", w);
+            ast = node_r.ast;
+            ast = a_child(ast, node_r.id, node);
+            node = node_r.id;
+        } else if c == "(" {
+            let call_r: ARes = parse_call_args(ast, node);
+            ast = call_r.ast;
+            if ast.err != "" {
+                return ARes { ast: ast, id: -1 };
+            }
+            node = call_r.id;
+        } else if c == "[" {
+            let sub_r: ARes = parse_subscript(ast, node);
+            ast = sub_r.ast;
+            if ast.err != "" {
+                return ARes { ast: ast, id: -1 };
+            }
+            node = sub_r.id;
+        } else {
+            ast.pos = save;
+            break;
+        }
+    }
+    return ARes { ast: ast, id: node };
+}
+
+fn parse_call_args(mut ast: Ast, func: int) -> ARes {
+    let mut a: Ast = p_enter(ast);
+    if a.err != "" {
+        return ARes { ast: a, id: -1 };
+    }
+    a.pos = a.pos + 1;
+    let node_r: ARes = a_node(a, 7, "", "");
+    a = node_r.ast;
+    a = a_child(a, node_r.id, func);
+    a = p_skip(a);
+    if p_peek(a) == ")" {
+        a.pos = a.pos + 1;
+        a = p_leave(a);
+        return ARes { ast: a, id: node_r.id };
+    }
+    while true {
+        a = p_skip(a);
+        if p_starts(a, "**") {
+            a.pos = a.pos + 2;
+            let val_r: ARes = parse_expr(a);
+            a = val_r.ast;
+            if a.err != "" {
+                return ARes { ast: a, id: -1 };
+            }
+            let kw_r: ARes = a_node(a, 24, "", "");
+            a = kw_r.ast;
+            a = a_child(a, kw_r.id, val_r.id);
+            a = a_child(a, node_r.id, kw_r.id);
+        } else if p_peek(a) == "*" {
+            a.pos = a.pos + 1;
+            let val_r2: ARes = parse_bitor(a);
+            a = val_r2.ast;
+            if a.err != "" {
+                return ARes { ast: a, id: -1 };
+            }
+            let star_r: ARes = a_node(a, 15, "", "");
+            a = star_r.ast;
+            a = a_child(a, star_r.id, val_r2.id);
+            a = a_child(a, node_r.id, star_r.id);
+        } else {
+            // keyword argument: NAME = expression
+            let w: str = p_word(a);
+            let mut is_kw: bool = false;
+            if w != "" && !is_keyword(w) {
+                let mut q: int = a.pos + len(w);
+                while q < len(a.text)
+                    && (a.text[q] == " "
+                        || a.text[q] == "\t") {
+                    q = q + 1;
+                }
+                if q < len(a.text) && a.text[q] == "="
+                    && substr(a.text, q, 2) != "==" {
+                    is_kw = true;
+                    a.pos = q + 1;
+                }
+            }
+            let arg_r: ARes = parse_expr(a);
+            a = arg_r.ast;
+            if a.err != "" {
+                return ARes { ast: a, id: -1 };
+            }
+            a = p_skip(a);
+            if !is_kw && p_word(a) == "for" {
+                let gen_r: ARes = parse_comp_clauses(
+                    a, arg_r.id, 22);
+                a = gen_r.ast;
+                if a.err != "" {
+                    return ARes { ast: a, id: -1 };
+                }
+                a = a_child(a, node_r.id, gen_r.id);
+            } else if is_kw {
+                let kw_r2: ARes = a_node(a, 24, "", w);
+                a = kw_r2.ast;
+                a = a_child(a, kw_r2.id, arg_r.id);
+                a = a_child(a, node_r.id, kw_r2.id);
+            } else {
+                a = a_child(a, node_r.id, arg_r.id);
+            }
+        }
+        a = p_skip(a);
+        if p_peek(a) == "," {
+            a.pos = a.pos + 1;
+            a = p_skip(a);
+            if p_peek(a) == ")" {
+                a.pos = a.pos + 1;
+                break;
+            }
+        } else if p_peek(a) == ")" {
+            a.pos = a.pos + 1;
+            break;
+        } else {
+            return a_syntax(a);
+        }
+    }
+    a = p_leave(a);
+    return ARes { ast: a, id: node_r.id };
+}
+
+fn parse_subscript(mut ast: Ast, value: int) -> ARes {
+    let mut a: Ast = p_enter(ast);
+    if a.err != "" {
+        return ARes { ast: a, id: -1 };
+    }
+    a.pos = a.pos + 1;
+    let mut elts: [int] = [];
+    while true {
+        let elt_r: ARes = parse_slice_or_expr(a);
+        a = elt_r.ast;
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        push(elts, elt_r.id);
+        a = p_skip(a);
+        if p_peek(a) == "," {
+            a.pos = a.pos + 1;
+            a = p_skip(a);
+            if p_peek(a) == "]" {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    a = p_expect(a, "]");
+    if a.err != "" {
+        return ARes { ast: a, id: -1 };
+    }
+    let mut slice_id: int = elts[0];
+    if len(elts) > 1 {
+        let tup_r: ARes = a_node(a, 12, "", "");
+        a = tup_r.ast;
+        let mut i: int = 0;
+        while i < len(elts) {
+            a = a_child(a, tup_r.id, elts[i]);
+            i = i + 1;
+        }
+        slice_id = tup_r.id;
+    }
+    let node_r: ARes = a_node(a, 9, "", "");
+    a = node_r.ast;
+    a = a_child(a, node_r.id, value);
+    a = a_child(a, node_r.id, slice_id);
+    a = p_leave(a);
+    return ARes { ast: a, id: node_r.id };
+}
+
+fn parse_slice_or_expr(mut ast: Ast) -> ARes {
+    let mut a: Ast = p_skip(ast);
+    let mut lower: int = -1;
+    if p_peek(a) != ":" {
+        let lo_r: ARes = parse_expr(a);
+        a = lo_r.ast;
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        lower = lo_r.id;
+        a = p_skip(a);
+        if p_peek(a) != ":" {
+            return ARes { ast: a, id: lower };
+        }
+    }
+    a.pos = a.pos + 1;
+    let mut upper: int = -1;
+    let mut step: int = -1;
+    a = p_skip(a);
+    if p_peek(a) != ":" && p_peek(a) != "]"
+        && p_peek(a) != "," {
+        let up_r: ARes = parse_expr(a);
+        a = up_r.ast;
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        upper = up_r.id;
+        a = p_skip(a);
+    }
+    if p_peek(a) == ":" {
+        a.pos = a.pos + 1;
+        a = p_skip(a);
+        if p_peek(a) != "]" && p_peek(a) != "," {
+            let st_r: ARes = parse_expr(a);
+            a = st_r.ast;
+            if a.err != "" {
+                return ARes { ast: a, id: -1 };
+            }
+            step = st_r.id;
+        }
+    }
+    let node_r: ARes = a_node(a, 25, "", "");
+    a = node_r.ast;
+    if lower != -1 {
+        a = a_child(a, node_r.id, lower);
+    }
+    if upper != -1 {
+        a = a_child(a, node_r.id, upper);
+    }
+    if step != -1 {
+        a = a_child(a, node_r.id, step);
+    }
+    return ARes { ast: a, id: node_r.id };
+}
+
+// Comprehension clauses after the element expression;
+// kind is the comprehension node kind (19/20/21/22).
+// For DictComp the element is a key/value pair already
+// wrapped by the caller in a Dict node.
+fn parse_comp_clauses(mut ast: Ast, elt: int,
+                      kind: int) -> ARes {
+    let node_r: ARes = a_node(ast, kind, "", "");
+    ast = node_r.ast;
+    ast = a_child(ast, node_r.id, elt);
+    while true {
+        ast = p_skip(ast);
+        if p_word(ast) == "for" {
+            ast.pos = ast.pos + 3;
+            let target_r: ARes = parse_target(ast);
+            ast = target_r.ast;
+            if ast.err != "" {
+                return ARes { ast: ast, id: -1 };
+            }
+            ast = p_skip(ast);
+            if p_word(ast) != "in" {
+                return a_syntax(ast);
+            }
+            ast.pos = ast.pos + 2;
+            // The iterable is an or_test, with a
+            // conditional expression allowed only in
+            // parentheses; parse_or matches that, and a
+            // following 'if' starts a clause.
+            let iter_r: ARes = parse_or(ast);
+            ast = iter_r.ast;
+            if ast.err != "" {
+                return ARes { ast: ast, id: -1 };
+            }
+            let clause_r: ARes = a_node(ast, 23, "", "");
+            ast = clause_r.ast;
+            ast = a_child(ast, clause_r.id, target_r.id);
+            ast = a_child(ast, clause_r.id, iter_r.id);
+            // 'if' clauses attach to this for clause.
+            while true {
+                ast = p_skip(ast);
+                if p_word(ast) != "if" {
+                    break;
+                }
+                ast.pos = ast.pos + 2;
+                let cond_r: ARes = parse_or(ast);
+                ast = cond_r.ast;
+                if ast.err != "" {
+                    return ARes { ast: ast, id: -1 };
+                }
+                ast = a_child(ast, clause_r.id, cond_r.id);
+            }
+            ast = a_child(ast, node_r.id, clause_r.id);
+        } else {
+            break;
+        }
+    }
+    return ARes { ast: ast, id: node_r.id };
+}
+
+fn parse_target(mut ast: Ast) -> ARes {
+    let mut a: Ast = p_skip(ast);
+    if p_peek(a) == "(" || p_peek(a) == "[" {
+        let open: str = p_peek(a);
+        a.pos = a.pos + 1;
+        let node_r: ARes = a_node(a, 12, "", "");
+        a = node_r.ast;
+        a = p_skip(a);
+        let mut close_tok: str = ")";
+        if open == "[" { close_tok = "]"; }
+        if p_peek(a) == close_tok {
+            a.pos = a.pos + 1;
+            return ARes { ast: a, id: node_r.id };
+        }
+        while true {
+            let elt_r: ARes = parse_target_elt(a);
+            a = elt_r.ast;
+            if a.err != "" {
+                return ARes { ast: a, id: -1 };
+            }
+            a = a_child(a, node_r.id, elt_r.id);
+            a = p_skip(a);
+            if p_peek(a) == "," {
+                a.pos = a.pos + 1;
+                a = p_skip(a);
+                if p_peek(a) == close_tok {
+                    a.pos = a.pos + 1;
+                    break;
+                }
+            } else if p_peek(a) == close_tok {
+                a.pos = a.pos + 1;
+                break;
+            } else {
+                return a_syntax(a);
+            }
+        }
+        return ARes { ast: a, id: node_r.id };
+    }
+    return parse_target_elt(a);
+}
+
+fn parse_target_elt(mut ast: Ast) -> ARes {
+    let mut a: Ast = p_skip(ast);
+    if p_peek(a) == "*" {
+        a.pos = a.pos + 1;
+        let inner_r: ARes = parse_target_elt(a);
+        a = inner_r.ast;
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        let node_r: ARes = a_node(a, 15, "", "");
+        a = node_r.ast;
+        a = a_child(a, node_r.id, inner_r.id);
+        return ARes { ast: a, id: node_r.id };
+    }
+    if p_peek(a) == "(" || p_peek(a) == "[" {
+        return parse_target(a);
+    }
+    let w: str = p_word(a);
+    if w == "" || is_keyword(w) {
+        return a_syntax(a);
+    }
+    a.pos = a.pos + len(w);
+    let name_r: ARes = a_node(a, 5, "", w);
+    a = name_r.ast;
+    // Attribute/subscript targets: consume trailers.
+    let mut node: int = name_r.id;
+    while true {
+        let save: int = a.pos;
+        a = p_skip(a);
+        if p_peek(a) == "." && !p_starts(a, "...") {
+            a.pos = a.pos + 1;
+            a = p_skip(a);
+            let w2: str = p_word(a);
+            if w2 == "" {
+                return a_syntax(a);
+            }
+            a.pos = a.pos + len(w2);
+            let attr_r: ARes = a_node(a, 8, "", w2);
+            a = attr_r.ast;
+            a = a_child(a, attr_r.id, node);
+            node = attr_r.id;
+        } else if p_peek(a) == "[" {
+            let sub_r: ARes = parse_subscript(a, node);
+            a = sub_r.ast;
+            if a.err != "" {
+                return ARes { ast: a, id: -1 };
+            }
+            node = sub_r.id;
+        } else {
+            a.pos = save;
+            break;
+        }
+    }
+    return ARes { ast: a, id: node };
+}
+
+fn parse_atom(mut ast: Ast) -> ARes {
+    let mut a: Ast = p_skip(ast);
+    if a.err != "" {
+        return ARes { ast: a, id: -1 };
+    }
+    let c: str = p_peek(a);
+    if c == "(" {
+        return parse_paren(a);
+    }
+    if c == "[" {
+        return parse_list_display(a);
+    }
+    if c == "{" {
+        return parse_dict_set_display(a);
+    }
+    if is_digit_c(c)
+        || (c == "." && a.pos + 1 < len(a.text)
+            && is_digit_c(a.text[a.pos + 1])) {
+        return p_number(a);
+    }
+    if p_starts(a, "...") {
+        a.pos = a.pos + 3;
+        let r: ARes = a_node(a, 6, "", "");
+        a = r.ast;
+        a.vkind[r.id] = 7;
+        return ARes { ast: a, id: r.id };
+    }
+    if p_at_string(a) {
+        return p_string_atom(a);
+    }
+    let w: str = p_word(a);
+    if w == "await" {
+        a.pos = a.pos + 5;
+        let operand_r: ARes = parse_atom_trailers(a);
+        a = operand_r.ast;
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        let await_r: ARes = a_node(a, 28, "", "");
+        a = await_r.ast;
+        a = a_child(a, await_r.id, operand_r.id);
+        return ARes { ast: a, id: await_r.id };
+    }
+    if w == "True" || w == "False" {
+        a.pos = a.pos + len(w);
+        let r2: ARes = a_node(a, 6, "", "");
+        a = r2.ast;
+        a.vkind[r2.id] = 1;
+        a.vb[r2.id] = w == "True";
+        return ARes { ast: a, id: r2.id };
+    }
+    if w == "None" {
+        a.pos = a.pos + 4;
+        let r3: ARes = a_node(a, 6, "", "");
+        a = r3.ast;
+        a.vkind[r3.id] = 0;
+        return ARes { ast: a, id: r3.id };
+    }
+    if w != "" && !is_keyword(w) {
+        a.pos = a.pos + len(w);
+        return a_node(a, 5, "", w);
+    }
+    return a_syntax(a);
+}
+
+fn parse_paren(mut ast: Ast) -> ARes {
+    let mut a: Ast = p_enter(ast);
+    if a.err != "" {
+        return ARes { ast: a, id: -1 };
+    }
+    a.pos = a.pos + 1;
+    a = p_skip(a);
+    if p_peek(a) == ")" {
+        a.pos = a.pos + 1;
+        let r: ARes = a_node(a, 12, "", "");
+        a = p_leave(r.ast);
+        return ARes { ast: a, id: r.id };
+    }
+    let first_r: ARes = parse_starred_or_expr(a);
+    a = first_r.ast;
+    if a.err != "" {
+        return ARes { ast: a, id: -1 };
+    }
+    a = p_skip(a);
+    if p_word(a) == "for" {
+        let gen_r: ARes = parse_comp_clauses(a,
+            first_r.id, 22);
+        a = gen_r.ast;
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        a = p_expect(a, ")");
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        a = p_leave(a);
+        return ARes { ast: a, id: gen_r.id };
+    }
+    if p_peek(a) == "," {
+        let mut elts: [int] = [first_r.id];
+        while p_peek(a) == "," {
+            a.pos = a.pos + 1;
+            a = p_skip(a);
+            if p_peek(a) == ")" {
+                break;
+            }
+            let elt_r: ARes = parse_starred_or_expr(a);
+            a = elt_r.ast;
+            if a.err != "" {
+                return ARes { ast: a, id: -1 };
+            }
+            push(elts, elt_r.id);
+            a = p_skip(a);
+        }
+        a = p_expect(a, ")");
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        let tup_r: ARes = a_node(a, 12, "", "");
+        a = tup_r.ast;
+        let mut i: int = 0;
+        while i < len(elts) {
+            a = a_child(a, tup_r.id, elts[i]);
+            i = i + 1;
+        }
+        a = p_leave(a);
+        return ARes { ast: a, id: tup_r.id };
+    }
+    a = p_expect(a, ")");
+    if a.err != "" {
+        return ARes { ast: a, id: -1 };
+    }
+    a = p_leave(a);
+    return ARes { ast: a, id: first_r.id };
+}
+
+fn parse_starred_or_expr(mut ast: Ast) -> ARes {
+    let mut a: Ast = p_skip(ast);
+    if p_peek(a) == "*" && !p_starts(a, "**") {
+        a.pos = a.pos + 1;
+        let inner_r: ARes = parse_bitor(a);
+        a = inner_r.ast;
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        let node_r: ARes = a_node(a, 15, "", "");
+        a = node_r.ast;
+        a = a_child(a, node_r.id, inner_r.id);
+        return ARes { ast: a, id: node_r.id };
+    }
+    return parse_expr(a);
+}
+
+fn parse_list_display(mut ast: Ast) -> ARes {
+    let mut a: Ast = p_enter(ast);
+    if a.err != "" {
+        return ARes { ast: a, id: -1 };
+    }
+    a.pos = a.pos + 1;
+    a = p_skip(a);
+    if p_peek(a) == "]" {
+        a.pos = a.pos + 1;
+        let r: ARes = a_node(a, 11, "", "");
+        a = p_leave(r.ast);
+        return ARes { ast: a, id: r.id };
+    }
+    let first_r: ARes = parse_starred_or_expr(a);
+    a = first_r.ast;
+    if a.err != "" {
+        return ARes { ast: a, id: -1 };
+    }
+    a = p_skip(a);
+    if p_word(a) == "for" {
+        let comp_r: ARes = parse_comp_clauses(a,
+            first_r.id, 19);
+        a = comp_r.ast;
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        a = p_expect(a, "]");
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        a = p_leave(a);
+        return ARes { ast: a, id: comp_r.id };
+    }
+    let mut elts: [int] = [first_r.id];
+    while p_peek(a) == "," {
+        a.pos = a.pos + 1;
+        a = p_skip(a);
+        if p_peek(a) == "]" {
+            break;
+        }
+        let elt_r: ARes = parse_starred_or_expr(a);
+        a = elt_r.ast;
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        push(elts, elt_r.id);
+        a = p_skip(a);
+    }
+    a = p_expect(a, "]");
+    if a.err != "" {
+        return ARes { ast: a, id: -1 };
+    }
+    let node_r: ARes = a_node(a, 11, "", "");
+    a = node_r.ast;
+    let mut i: int = 0;
+    while i < len(elts) {
+        a = a_child(a, node_r.id, elts[i]);
+        i = i + 1;
+    }
+    a = p_leave(a);
+    return ARes { ast: a, id: node_r.id };
+}
+
+fn parse_dict_set_display(mut ast: Ast) -> ARes {
+    let mut a: Ast = p_enter(ast);
+    if a.err != "" {
+        return ARes { ast: a, id: -1 };
+    }
+    a.pos = a.pos + 1;
+    a = p_skip(a);
+    if p_peek(a) == "}" {
+        a.pos = a.pos + 1;
+        let r: ARes = a_node(a, 14, "", "");
+        a = p_leave(r.ast);
+        return ARes { ast: a, id: r.id };
+    }
+    // First element decides dict vs set; ** unpacking
+    // is dict-only.
+    if p_starts(a, "**") {
+        return parse_dict_rest(a, -1, -1);
+    }
+    let first_r: ARes = parse_starred_or_expr(a);
+    a = first_r.ast;
+    if a.err != "" {
+        return ARes { ast: a, id: -1 };
+    }
+    a = p_skip(a);
+    if p_peek(a) == ":" {
+        a.pos = a.pos + 1;
+        let val_r: ARes = parse_expr(a);
+        a = val_r.ast;
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        a = p_skip(a);
+        if p_word(a) == "for" {
+            let pair_r: ARes = a_node(a, 14, "", "");
+            a = pair_r.ast;
+            a = a_child(a, pair_r.id, first_r.id);
+            a = a_child(a, pair_r.id, val_r.id);
+            let comp_r: ARes = parse_comp_clauses(a,
+                pair_r.id, 21);
+            a = comp_r.ast;
+            if a.err != "" {
+                return ARes { ast: a, id: -1 };
+            }
+            a = p_expect(a, "}");
+            if a.err != "" {
+                return ARes { ast: a, id: -1 };
+            }
+            a = p_leave(a);
+            return ARes { ast: a, id: comp_r.id };
+        }
+        return parse_dict_rest(a, first_r.id, val_r.id);
+    }
+    if p_word(a) == "for" {
+        let comp_r2: ARes = parse_comp_clauses(a,
+            first_r.id, 20);
+        a = comp_r2.ast;
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        a = p_expect(a, "}");
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        a = p_leave(a);
+        return ARes { ast: a, id: comp_r2.id };
+    }
+    let mut elts: [int] = [first_r.id];
+    while p_peek(a) == "," {
+        a.pos = a.pos + 1;
+        a = p_skip(a);
+        if p_peek(a) == "}" {
+            break;
+        }
+        let elt_r: ARes = parse_starred_or_expr(a);
+        a = elt_r.ast;
+        if a.err != "" {
+            return ARes { ast: a, id: -1 };
+        }
+        push(elts, elt_r.id);
+        a = p_skip(a);
+    }
+    a = p_expect(a, "}");
+    if a.err != "" {
+        return ARes { ast: a, id: -1 };
+    }
+    let node_r: ARes = a_node(a, 13, "", "");
+    a = node_r.ast;
+    let mut i: int = 0;
+    while i < len(elts) {
+        a = a_child(a, node_r.id, elts[i]);
+        i = i + 1;
+    }
+    a = p_leave(a);
+    return ARes { ast: a, id: node_r.id };
+}
+
+// Continue a dict display; first_key/first_val are the
+// already-parsed first pair, or -1 when the display
+// starts with ** unpacking (cursor at the **).
+fn parse_dict_rest(mut ast: Ast, first_key: int,
+                   first_val: int) -> ARes {
+    let node_r: ARes = a_node(ast, 14, "", "");
+    ast = node_r.ast;
+    if first_key != -1 {
+        ast = a_child(ast, node_r.id, first_key);
+        ast = a_child(ast, node_r.id, first_val);
+        ast = p_skip(ast);
+        if p_peek(ast) != "," {
+            ast = p_expect(ast, "}");
+            if ast.err != "" {
+                return ARes { ast: ast, id: -1 };
+            }
+            ast = p_leave(ast);
+            return ARes { ast: ast, id: node_r.id };
+        }
+        ast.pos = ast.pos + 1;
+    }
+    while true {
+        ast = p_skip(ast);
+        if p_peek(ast) == "}" {
+            ast.pos = ast.pos + 1;
+            break;
+        }
+        if p_starts(ast, "**") {
+            ast.pos = ast.pos + 2;
+            let val_r: ARes = parse_bitor(ast);
+            ast = val_r.ast;
+            if ast.err != "" {
+                return ARes { ast: ast, id: -1 };
+            }
+            ast = a_child(ast, node_r.id, val_r.id);
+        } else {
+            let key_r: ARes = parse_expr(ast);
+            ast = key_r.ast;
+            if ast.err != "" {
+                return ARes { ast: ast, id: -1 };
+            }
+            ast = p_expect(ast, ":");
+            if ast.err != "" {
+                return ARes { ast: ast, id: -1 };
+            }
+            let val_r2: ARes = parse_expr(ast);
+            ast = val_r2.ast;
+            if ast.err != "" {
+                return ARes { ast: ast, id: -1 };
+            }
+            ast = a_child(ast, node_r.id, key_r.id);
+            ast = a_child(ast, node_r.id, val_r2.id);
+        }
+        ast = p_skip(ast);
+        if p_peek(ast) == "," {
+            ast.pos = ast.pos + 1;
+        } else if p_peek(ast) == "}" {
+            ast.pos = ast.pos + 1;
+            break;
+        } else {
+            return a_syntax(ast);
+        }
+    }
+    ast = p_leave(ast);
+    return ARes { ast: ast, id: node_r.id };
+}
+
+// Parse a whole expression: leading indentation is a
+// syntax error in Python's eval mode, trailing content
+// likewise. The root is an Expression node wrapping
+// the body, as ast.parse(mode="eval") returns.
+fn parse_expression_text(text: str) -> ARes {
+    let mut a: Ast = a_new(text);
+    if len(text) > 0
+        && (text[0] == " " || text[0] == "\t") {
+        return a_syntax(a);
+    }
+    let body_r: ARes = parse_expr(a);
+    a = body_r.ast;
+    if a.err != "" {
+        return ARes { ast: a, id: -1 };
+    }
+    if a.kind[body_r.id] == 26 {
+        // An unparenthesized walrus at the top level
+        // is a syntax error in Python.
+        return a_syntax(a);
+    }
+    a = p_skip(a);
+    let mut body_id: int = body_r.id;
+    if p_peek(a) == "," {
+        // A top-level tuple: x, y.
+        let mut elts: [int] = [body_id];
+        while p_peek(a) == "," {
+            a.pos = a.pos + 1;
+            a = p_skip(a);
+            if a.pos >= len(a.text) {
+                break;
+            }
+            let elt_r: ARes = parse_starred_or_expr(a);
+            a = elt_r.ast;
+            if a.err != "" {
+                return ARes { ast: a, id: -1 };
+            }
+            push(elts, elt_r.id);
+            a = p_skip(a);
+        }
+        let tup_r: ARes = a_node(a, 12, "", "");
+        a = tup_r.ast;
+        let mut i: int = 0;
+        while i < len(elts) {
+            a = a_child(a, tup_r.id, elts[i]);
+            i = i + 1;
+        }
+        body_id = tup_r.id;
+    }
+    a = p_skip(a);
+    if a.pos < len(a.text) {
+        return a_syntax(a);
+    }
+    let root_r: ARes = a_node(a, 0, "", "");
+    a = root_r.ast;
+    a = a_child(a, root_r.id, body_id);
+    return ARes { ast: a, id: root_r.id };
+}
+
+fn node_class_name(kind: int) -> str {
+    if kind == 0 { return "Expression"; }
+    if kind == 1 { return "BoolOp"; }
+    if kind == 2 { return "UnaryOp"; }
+    if kind == 3 { return "BinOp"; }
+    if kind == 4 { return "Compare"; }
+    if kind == 5 { return "Name"; }
+    if kind == 6 { return "Constant"; }
+    if kind == 7 { return "Call"; }
+    if kind == 8 { return "Attribute"; }
+    if kind == 9 { return "Subscript"; }
+    if kind == 10 { return "IfExp"; }
+    if kind == 11 { return "List"; }
+    if kind == 12 { return "Tuple"; }
+    if kind == 13 { return "Set"; }
+    if kind == 14 { return "Dict"; }
+    if kind == 15 { return "Starred"; }
+    if kind == 16 { return "JoinedStr"; }
+    if kind == 17 { return "FormattedValue"; }
+    if kind == 18 { return "Lambda"; }
+    if kind == 19 { return "ListComp"; }
+    if kind == 20 { return "SetComp"; }
+    if kind == 21 { return "DictComp"; }
+    if kind == 22 { return "GeneratorExp"; }
+    if kind == 23 { return "comprehension"; }
+    if kind == 24 { return "keyword"; }
+    if kind == 25 { return "Slice"; }
+    if kind == 26 { return "NamedExpr"; }
+    if kind == 28 { return "Await"; }
+    return "operator";
+}
+
+fn op_allowed(opname: str) -> bool {
+    return opname == "And" || opname == "Or"
+        || opname == "Not" || opname == "USub"
+        || opname == "Add" || opname == "Sub"
+        || opname == "Mult" || opname == "Mod"
+        || opname == "Eq" || opname == "NotEq"
+        || opname == "Lt" || opname == "LtE"
+        || opname == "Gt" || opname == "GtE";
+}
+
+fn kind_allowed(kind: int) -> bool {
+    return kind >= 0 && kind <= 6;
+}
+
+// --- Expression evaluation ---------------------------------------
+// Validation walks the AST breadth-first, as ast.walk
+// does, checking every node against the whitelist and
+// every Name against the state, before evaluation. The
+// error messages are the Python original's. Evaluation
+// then implements Python semantics for the whitelisted
+// subset: and/or return operand values, comparisons
+// chain and short-circuit, bool is an int subtype,
+// int/float compare exactly, % is floor-modulo (and
+// printf-style formatting on strings), string concat
+// and repeat work, and type errors carry Python's
+// messages.
+
+struct Env {
+    names: [str];
+    kinds: [int];
+    ivals: [int];
+    fvals: [float];
+    bvals: [bool];
+    svals: [str];
+    auxs: [int];
+}
+
+fn env_new() -> Env {
+    return Env { names: [], kinds: [], ivals: [],
+        fvals: [], bvals: [], svals: [], auxs: [] };
+}
+
+fn env_index(env: Env, name: str) -> int {
+    let mut i: int = 0;
+    while i < len(env.names) {
+        if env.names[i] == name {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn env_val(env: Env, i: int) -> Val {
+    return Val { kind: env.kinds[i], i: env.ivals[i],
+        f: env.fvals[i], b: env.bvals[i],
+        s: env.svals[i], aux: env.auxs[i], err: "" };
+}
+
+fn env_set(mut env: Env, name: str, v: Val) -> Env {
+    let idx: int = env_index(env, name);
+    if idx == -1 {
+        push(env.names, name);
+        push(env.kinds, v.kind);
+        push(env.ivals, v.i);
+        push(env.fvals, v.f);
+        push(env.bvals, v.b);
+        push(env.svals, v.s);
+        push(env.auxs, v.aux);
+    } else {
+        env.kinds[idx] = v.kind;
+        env.ivals[idx] = v.i;
+        env.fvals[idx] = v.f;
+        env.bvals[idx] = v.b;
+        env.svals[idx] = v.s;
+        env.auxs[idx] = v.aux;
+    }
+    return env;
+}
+
+fn truthy(v: Val, doc: JDoc) -> bool {
+    if v.kind == 0 { return false; }
+    if v.kind == 1 { return v.b; }
+    if v.kind == 2 { return v.i != 0; }
+    if v.kind == 3 { return v.f != 0.0; }
+    if v.kind == 4 { return len(v.s) > 0; }
+    if v.kind == 9 {
+        return j_child_count(doc, v.aux) > 0;
+    }
+    return true;
+}
+
+fn is_numeric(v: Val) -> bool {
+    return v.kind == 1 || v.kind == 2 || v.kind == 3;
+}
+
+fn num_int(v: Val) -> int {
+    if v.kind == 1 {
+        if v.b { return 1; }
+        return 0;
+    }
+    return v.i;
+}
+
+fn num_float(v: Val) -> float {
+    if v.kind == 3 { return v.f; }
+    return num_int(v) as float;
+}
+
+// Exact numeric comparison: -1, 0, 1, or 2 when a NaN
+// is involved. Int/float compare without rounding the
+// int through a float.
+fn cmp_numeric(a: Val, b: Val) -> int {
+    if a.kind != 3 && b.kind != 3 {
+        let ai: int = num_int(a);
+        let bi: int = num_int(b);
+        if ai < bi { return -1; }
+        if ai > bi { return 1; }
+        return 0;
+    }
+    if a.kind == 3 && b.kind == 3 {
+        if is_nan_f(a.f) || is_nan_f(b.f) { return 2; }
+        if a.f < b.f { return -1; }
+        if a.f > b.f { return 1; }
+        return 0;
+    }
+    if a.kind == 3 {
+        let c: int = cmp_int_float(num_int(b), a.f);
+        if c == 2 { return 2; }
+        return 0 - c;
+    }
+    return cmp_int_float(num_int(a), b.f);
+}
+
+fn cmp_int_float(i: int, f: float) -> int {
+    if is_nan_f(f) { return 2; }
+    if f >= two_pow_63() { return -1; }
+    if f < 0.0 - two_pow_63() { return 1; }
+    let fi: int = f as int;
+    if i < fi { return -1; }
+    if i > fi { return 1; }
+    let frac: float = f - fi as float;
+    if frac > 0.0 { return -1; }
+    if frac < 0.0 { return 1; }
+    return 0;
+}
+
+// Deep equality of two JSON nodes, Python style:
+// numbers compare across int/float/bool, arrays
+// elementwise, objects by key set (last duplicate).
+fn j_deep_equal(doc: JDoc, x: int, y: int) -> bool {
+    let kx: int = doc.kind[x];
+    let ky: int = doc.kind[y];
+    let xnum: bool = kx == 1 || kx == 2 || kx == 3;
+    let ynum: bool = ky == 1 || ky == 2 || ky == 3;
+    if xnum && ynum {
+        return cmp_numeric(j_node_val(doc, x),
+            j_node_val(doc, y)) == 0;
+    }
+    if kx != ky { return false; }
+    if kx == 0 { return true; }
+    if kx == 4 {
+        return doc.sval[x] == doc.sval[y];
+    }
+    if kx == 5 {
+        let mut cx: int = doc.first[x];
+        let mut cy: int = doc.first[y];
+        while cx != -1 && cy != -1 {
+            if !j_deep_equal(doc, cx, cy) {
+                return false;
+            }
+            cx = doc.next[cx];
+            cy = doc.next[cy];
+        }
+        return cx == -1 && cy == -1;
+    }
+    // Objects: same deduplicated key set, equal values.
+    let mut cx2: int = doc.first[x];
+    while cx2 != -1 {
+        if j_get(doc, x, doc.key[cx2]) == cx2 {
+            let yv: int = j_get(doc, y, doc.key[cx2]);
+            if yv == -1
+                || !j_deep_equal(doc, cx2, yv) {
+                return false;
+            }
+        }
+        cx2 = doc.next[cx2];
+    }
+    let mut cy2: int = doc.first[y];
+    while cy2 != -1 {
+        if j_get(doc, y, doc.key[cy2]) == cy2
+            && j_get(doc, x, doc.key[cy2]) == -1 {
+            return false;
+        }
+        cy2 = doc.next[cy2];
+    }
+    return true;
+}
+
+fn val_equal(a: Val, b: Val, doc: JDoc) -> bool {
+    if is_numeric(a) && is_numeric(b) {
+        return cmp_numeric(a, b) == 0;
+    }
+    if a.kind == 9 && b.kind == 9 {
+        return j_deep_equal(doc, a.aux, b.aux);
+    }
+    if a.kind != b.kind { return false; }
+    if a.kind == 0 { return true; }
+    if a.kind == 4 { return a.s == b.s; }
+    return false;
+}
+
+fn a_children(ast: Ast, id: int) -> [int] {
+    let mut out: [int] = [];
+    let mut c: int = ast.first[id];
+    while c != -1 {
+        push(out, c);
+        c = ast.next[c];
+    }
+    return out;
+}
+
+// Breadth-first whitelist validation, ast.walk order.
+fn validate_ast(ast: Ast, root: int,
+                env: Env) -> str {
+    let mut queue: [int] = [root];
+    let mut head: int = 0;
+    while head < len(queue) {
+        let id: int = queue[head];
+        head = head + 1;
+        let kind: int = ast.kind[id];
+        if kind == 27 {
+            if !op_allowed(ast.name[id]) {
+                return "disallowed expression element: "
+                    + ast.name[id] + " in "
+                    + py_repr_str(ast.text);
+            }
+        } else if !kind_allowed(kind) {
+            return "disallowed expression element: "
+                + node_class_name(kind) + " in "
+                + py_repr_str(ast.text);
+        } else if kind == 5
+            && env_index(env, ast.name[id]) == -1 {
+            return "unknown variable "
+                + py_repr_str(ast.name[id]) + " in "
+                + py_repr_str(ast.text);
+        }
+        let mut c: int = ast.first[id];
+        while c != -1 {
+            push(queue, c);
+            c = ast.next[c];
+        }
+    }
+    return "";
+}
+
+fn eval_expression(text: str, env: Env,
+                   doc: JDoc) -> Val {
+    let parsed: ARes = parse_expression_text(text);
+    return eval_parsed(parsed, env, doc);
+}
+
+fn eval_parsed(parsed: ARes, env: Env,
+               doc: JDoc) -> Val {
+    if parsed.ast.err != "" {
+        return val_err(parsed.ast.err);
+    }
+    let verr: str = validate_ast(parsed.ast,
+        parsed.id, env);
+    if verr != "" {
+        return val_err(verr);
+    }
+    let body: int = parsed.ast.first[parsed.id];
+    return eval_node(parsed.ast, body, env, doc);
+}
+
+// Parsed-expression cache: guard, invariant, and set
+// expressions re-evaluate per state, so each distinct
+// text parses once (lazily, at its first evaluation,
+// preserving error precedence) and only validation
+// and evaluation repeat.
+struct ExprCache {
+    texts: [str];
+    asts: [Ast];
+    roots: [int];
+}
+
+struct CacheRes {
+    cache: ExprCache;
+    val: Val;
+}
+
+fn cache_new() -> ExprCache {
+    return ExprCache { texts: [], asts: [],
+        roots: [] };
+}
+
+fn eval_cached(mut cache: ExprCache, text: str,
+               env: Env, doc: JDoc) -> CacheRes {
+    let mut i: int = 0;
+    while i < len(cache.texts) {
+        if cache.texts[i] == text {
+            let parsed: ARes = ARes {
+                ast: cache.asts[i], id: cache.roots[i] };
+            return CacheRes { cache: cache,
+                val: eval_parsed(parsed, env, doc) };
+        }
+        i = i + 1;
+    }
+    let parsed2: ARes = parse_expression_text(text);
+    push(cache.texts, text);
+    push(cache.asts, parsed2.ast);
+    push(cache.roots, parsed2.id);
+    return CacheRes { cache: cache,
+        val: eval_parsed(parsed2, env, doc) };
+}
+
+fn eval_node(ast: Ast, id: int, env: Env,
+             doc: JDoc) -> Val {
+    let kind: int = ast.kind[id];
+    if kind == 6 {
+        let vk: int = ast.vkind[id];
+        if vk == 0 { return val_null(); }
+        if vk == 1 { return val_bool(ast.vb[id]); }
+        if vk == 2 { return val_int(ast.vi[id]); }
+        if vk == 3 { return val_float(ast.vf[id]); }
+        if vk == 4 { return val_str(ast.vs[id]); }
+        if vk == 5 {
+            return val_err("bytes constants are not "
+                + "supported in " + py_repr_str(ast.text));
+        }
+        if vk == 6 {
+            return val_err("complex constants are not "
+                + "supported in " + py_repr_str(ast.text));
+        }
+        if vk == 7 {
+            return val_err("Ellipsis constants are not "
+                + "supported in " + py_repr_str(ast.text));
+        }
+        return val_err("integer literal out of 64-bit "
+            + "range: " + ast.vs[id] + " in "
+            + py_repr_str(ast.text));
+    }
+    if kind == 5 {
+        return env_val(env,
+            env_index(env, ast.name[id]));
+    }
+    let kids: [int] = a_children(ast, id);
+    if kind == 1 {
+        // BoolOp: kids[0] is the operator node.
+        let is_and: bool = ast.op[id] == "And";
+        let mut result: Val = val_null();
+        let mut i: int = 1;
+        while i < len(kids) {
+            result = eval_node(ast, kids[i], env, doc);
+            if result.err != "" {
+                return result;
+            }
+            if is_and && !truthy(result, doc) {
+                return result;
+            }
+            if !is_and && truthy(result, doc) {
+                return result;
+            }
+            i = i + 1;
+        }
+        return result;
+    }
+    if kind == 2 {
+        if ast.op[id] == "Not" {
+            let v: Val = eval_node(ast, kids[1], env,
+                doc);
+            if v.err != "" { return v; }
+            return val_bool(!truthy(v, doc));
+        }
+        // USub, with the INT_MIN literal special case.
+        let operand: int = kids[1];
+        if ast.kind[operand] == 6
+            && ast.vkind[operand] == 8
+            && ast.vi[operand] == 1 {
+            return val_int(-9223372036854775807 - 1);
+        }
+        let v2: Val = eval_node(ast, operand, env, doc);
+        if v2.err != "" { return v2; }
+        if v2.kind == 3 {
+            return val_float(0.0 - v2.f);
+        }
+        if v2.kind == 1 || v2.kind == 2 {
+            let n: int = num_int(v2);
+            if n == -9223372036854775807 - 1 {
+                return val_err("integer result out of "
+                    + "64-bit range in "
+                    + py_repr_str(ast.text));
+            }
+            return val_int(0 - n);
+        }
+        return val_err("bad operand type for unary -: "
+            + "'" + type_name(v2) + "'");
+    }
+    if kind == 3 {
+        let left: Val = eval_node(ast, kids[0], env,
+            doc);
+        if left.err != "" { return left; }
+        let right: Val = eval_node(ast, kids[2], env,
+            doc);
+        if right.err != "" { return right; }
+        return eval_binop(ast.op[id], left, right,
+            ast.text, doc);
+    }
+    if kind == 4 {
+        // Compare: left, operator nodes, comparators.
+        // ast.op is unused; operators are kids[1..] up
+        // to the comparator count. The parser appends
+        // left, then every operator, then comparators,
+        // so with n operators kids has 1 + 2n entries.
+        let nops: int = (len(kids) - 1) / 2;
+        let mut current: Val = eval_node(ast, kids[0],
+            env, doc);
+        if current.err != "" { return current; }
+        let mut i2: int = 0;
+        while i2 < nops {
+            let opname: str = ast.name[kids[1 + i2]];
+            let next: Val = eval_node(ast,
+                kids[1 + nops + i2], env, doc);
+            if next.err != "" { return next; }
+            let r: Val = eval_compare(opname, current,
+                next, doc);
+            if r.err != "" { return r; }
+            if !r.b {
+                return val_bool(false);
+            }
+            current = next;
+            i2 = i2 + 1;
+        }
+        return val_bool(true);
+    }
+    return val_err("disallowed expression element: "
+        + node_class_name(kind) + " in "
+        + py_repr_str(ast.text));
+}
+
+fn eval_compare(opname: str, a: Val, b: Val,
+                doc: JDoc) -> Val {
+    if opname == "Eq" {
+        return val_bool(val_equal(a, b, doc));
+    }
+    if opname == "NotEq" {
+        return val_bool(!val_equal(a, b, doc));
+    }
+    let mut symbol: str = "<";
+    if opname == "LtE" { symbol = "<="; }
+    if opname == "Gt" { symbol = ">"; }
+    if opname == "GtE" { symbol = ">="; }
+    let mut cmp: int = 0;
+    if is_numeric(a) && is_numeric(b) {
+        cmp = cmp_numeric(a, b);
+        if cmp == 2 {
+            return val_bool(false);
+        }
+    } else if a.kind == 4 && b.kind == 4 {
+        if a.s < b.s {
+            cmp = -1;
+        } else if a.s > b.s {
+            cmp = 1;
+        } else {
+            cmp = 0;
+        }
+    } else {
+        return val_err("'" + symbol
+            + "' not supported between instances of '"
+            + type_name(a) + "' and '" + type_name(b)
+            + "'");
+    }
+    if opname == "Lt" { return val_bool(cmp < 0); }
+    if opname == "LtE" { return val_bool(cmp <= 0); }
+    if opname == "Gt" { return val_bool(cmp > 0); }
+    return val_bool(cmp >= 0);
+}
+
+fn unsupported(op: str, a: Val, b: Val) -> Val {
+    return val_err("unsupported operand type(s) for "
+        + op + ": '" + type_name(a) + "' and '"
+        + type_name(b) + "'");
+}
+
+fn int_overflow_err(text: str) -> Val {
+    return val_err("integer result out of 64-bit "
+        + "range in " + py_repr_str(text));
+}
+
+fn eval_binop(opname: str, a: Val, b: Val,
+              text: str, doc: JDoc) -> Val {
+    let max_int: int = 9223372036854775807;
+    let min_int: int = -9223372036854775807 - 1;
+    if opname == "Add" {
+        if a.kind == 4 && b.kind == 4 {
+            return val_str(a.s + b.s);
+        }
+        if a.kind == 4 {
+            return val_err("can only concatenate str "
+                + "(not \"" + type_name(b)
+                + "\") to str");
+        }
+        if !is_numeric(a) || !is_numeric(b) {
+            return unsupported("+", a, b);
+        }
+        if a.kind == 3 || b.kind == 3 {
+            return val_float(num_float(a)
+                + num_float(b));
+        }
+        let ai: int = num_int(a);
+        let bi: int = num_int(b);
+        if (bi > 0 && ai > max_int - bi)
+            || (bi < 0 && ai < min_int - bi) {
+            return int_overflow_err(text);
+        }
+        return val_int(ai + bi);
+    }
+    if opname == "Sub" {
+        if !is_numeric(a) || !is_numeric(b) {
+            return unsupported("-", a, b);
+        }
+        if a.kind == 3 || b.kind == 3 {
+            return val_float(num_float(a)
+                - num_float(b));
+        }
+        let ai2: int = num_int(a);
+        let bi2: int = num_int(b);
+        if (bi2 < 0 && ai2 > max_int + bi2)
+            || (bi2 > 0 && ai2 < min_int + bi2) {
+            return int_overflow_err(text);
+        }
+        return val_int(ai2 - bi2);
+    }
+    if opname == "Mult" {
+        if a.kind == 4 || b.kind == 4 {
+            let mut s: str = "";
+            let mut count_val: Val = val_null();
+            if a.kind == 4 && b.kind != 4 {
+                s = a.s;
+                count_val = b;
+            } else if b.kind == 4 && a.kind != 4 {
+                s = b.s;
+                count_val = a;
+            } else {
+                return val_err("can't multiply sequence "
+                    + "by non-int of type 'str'");
+            }
+            if count_val.kind != 1
+                && count_val.kind != 2 {
+                if count_val.kind == 0
+                    || count_val.kind == 9 {
+                    // Python: 'a' * None names the type;
+                    // None * 'a' is unsupported-operand.
+                    if a.kind == 4 {
+                        return val_err("can't multiply "
+                            + "sequence by non-int of "
+                            + "type '"
+                            + type_name(count_val) + "'");
+                    }
+                    return unsupported("*", a, b);
+                }
+                return val_err("can't multiply sequence "
+                    + "by non-int of type '"
+                    + type_name(count_val) + "'");
+            }
+            let count: int = num_int(count_val);
+            if count <= 0 || len(s) == 0 {
+                return val_str("");
+            }
+            if count > 1000000 / len(s) {
+                return val_err("string repeat result "
+                    + "too large in "
+                    + py_repr_str(text));
+            }
+            let mut out: str = "";
+            let mut i: int = 0;
+            while i < count {
+                out = out + s;
+                i = i + 1;
+            }
+            return val_str(out);
+        }
+        if !is_numeric(a) || !is_numeric(b) {
+            return unsupported("*", a, b);
+        }
+        if a.kind == 3 || b.kind == 3 {
+            return val_float(num_float(a)
+                * num_float(b));
+        }
+        let ai3: int = num_int(a);
+        let bi3: int = num_int(b);
+        let mut mul_over: bool = false;
+        if ai3 > 0 && bi3 > 0 && ai3 > max_int / bi3 {
+            mul_over = true;
+        }
+        if ai3 > 0 && bi3 < 0 && bi3 < min_int / ai3 {
+            mul_over = true;
+        }
+        if ai3 < 0 && bi3 > 0 && ai3 < min_int / bi3 {
+            mul_over = true;
+        }
+        if ai3 < 0 && bi3 < 0 && bi3 <= max_int / ai3 {
+            mul_over = true;
+        }
+        if mul_over {
+            return int_overflow_err(text);
+        }
+        return val_int(ai3 * bi3);
+    }
+    // Mod.
+    if a.kind == 4 {
+        return py_percent_format(a.s, b, doc);
+    }
+    if !is_numeric(a) || !is_numeric(b) {
+        return unsupported("%", a, b);
+    }
+    if a.kind == 3 || b.kind == 3 {
+        let af: float = num_float(a);
+        let bf: float = num_float(b);
+        if bf == 0.0 {
+            return val_err("float modulo");
+        }
+        if is_nan_f(af) || is_nan_f(bf)
+            || is_inf_f(af) {
+            return val_float(parse_float("nan"));
+        }
+        if is_inf_f(bf) {
+            if (af < 0.0) == (bf < 0.0) || af == 0.0 {
+                return val_float(af);
+            }
+            return val_float(bf);
+        }
+        // fmod via truncating quotient, then adjust to
+        // the divisor's sign (Python floor-modulo).
+        let q: float = af / bf;
+        let mut qt: float = q;
+        if q >= 0.0 {
+            if q < two_pow_63() {
+                qt = (q as int) as float;
+            }
+        } else {
+            if q > 0.0 - two_pow_63() {
+                qt = (q as int) as float;
+            }
+        }
+        let mut r: float = af - qt * bf;
+        if r != 0.0 && (r < 0.0) != (bf < 0.0) {
+            r = r + bf;
+        }
+        if r == 0.0 && bf < 0.0 {
+            r = 0.0 - r;
+        }
+        return val_float(r);
+    }
+    let ai4: int = num_int(a);
+    let bi4: int = num_int(b);
+    if bi4 == 0 {
+        return val_err("integer modulo by zero");
+    }
+    if bi4 == -1 {
+        return val_int(0);
+    }
+    let mut r2: int = ai4 % bi4;
+    if r2 != 0 && (r2 < 0) != (bi4 < 0) {
+        r2 = r2 + bi4;
+    }
+    return val_int(r2);
+}
+
+// Printf-style % formatting, the Python str % value
+// operation for a single right-hand value (a tuple
+// literal is outside the whitelist, so multi-argument
+// forms report Python's not-enough-arguments error).
+// Conversions d i u o x X e E f F g G c r s a and %%,
+// with flags, width, and precision.
+
+fn pad_field(body: str, width: int, left: bool,
+             zero: bool, sign_len: int) -> str {
+    if len(body) >= width {
+        return body;
+    }
+    let pad: int = width - len(body);
+    let mut fill: str = "";
+    let mut i: int = 0;
+    if zero && !left {
+        while i < pad {
+            fill = fill + "0";
+            i = i + 1;
+        }
+        return substr(body, 0, sign_len) + fill
+            + substr(body, sign_len,
+                len(body) - sign_len);
+    }
+    while i < pad {
+        fill = fill + " ";
+        i = i + 1;
+    }
+    if left {
+        return body + fill;
+    }
+    return fill + body;
+}
+
+// Fixed-point with prec digits after the point,
+// rounding half away from zero on the scaled value
+// (Python rounds half to even on the exact binary
+// value; the two agree except at exact binary halves).
+fn format_fixed(f: float, prec: int) -> str {
+    let mut sign: str = "";
+    let mut v: float = f;
+    if v < 0.0 || (v == 0.0 && 1.0 / v < 0.0) {
+        sign = "-";
+        v = 0.0 - v;
+    }
+    let mut scale: float = 1.0;
+    let mut i: int = 0;
+    while i < prec {
+        scale = scale * 10.0;
+        i = i + 1;
+    }
+    let mut scaled: float = v * scale + 0.5;
+    if scaled < two_pow_63() {
+        scaled = (scaled as int) as float;
+    }
+    // Split into integer digits via repeated division
+    // so large values do not overflow an int.
+    let mut digits: str = "";
+    let mut rest: float = scaled;
+    if rest < 1.0 {
+        digits = "0";
+    }
+    while rest >= 1.0 {
+        let q: float = rest / 10.0;
+        let mut qt: float = q;
+        if q < two_pow_63() {
+            qt = (q as int) as float;
+        }
+        let d: int = (rest - qt * 10.0 + 0.5) as int;
+        let mut dd: int = d;
+        if dd > 9 { dd = 9; }
+        if dd < 0 { dd = 0; }
+        digits = substr("0123456789", dd, 1) + digits;
+        rest = qt;
+        if len(digits) > 400 {
+            break;
+        }
+    }
+    while len(digits) < prec + 1 {
+        digits = "0" + digits;
+    }
+    if prec == 0 {
+        return sign + digits;
+    }
+    return sign
+        + substr(digits, 0, len(digits) - prec) + "."
+        + substr(digits, len(digits) - prec, prec);
+}
+
+fn format_sci(f: float, prec: int,
+              upper: bool) -> str {
+    let mut sign: str = "";
+    let mut m: float = f;
+    if m < 0.0 || (m == 0.0 && 1.0 / m < 0.0) {
+        sign = "-";
+        m = 0.0 - m;
+    }
+    let mut e: int = 0;
+    if m != 0.0 {
+        while m >= 10.0 {
+            m = m / 10.0;
+            e = e + 1;
+        }
+        while m < 1.0 {
+            m = m * 10.0;
+            e = e - 1;
+        }
+    }
+    let mut mant: str = format_fixed(m, prec);
+    if mant == "10" || has_prefix(mant, "10.") {
+        // Rounding carried into the next decade.
+        e = e + 1;
+        mant = format_fixed(1.0, prec);
+    }
+    let mut echar: str = "e";
+    if upper { echar = "E"; }
+    let mut esign: str = "+";
+    let mut ev: int = e;
+    if ev < 0 {
+        esign = "-";
+        ev = 0 - ev;
+    }
+    let mut estr: str = itoa(ev);
+    if len(estr) < 2 { estr = "0" + estr; }
+    return sign + mant + echar + esign + estr;
+}
+
+fn format_g(f: float, prec_in: int,
+            upper: bool, alt: bool) -> str {
+    let mut prec: int = prec_in;
+    if prec == 0 { prec = 1; }
+    if f == 0.0 {
+        if alt {
+            let mut out: str = "0.";
+            let mut i: int = 1;
+            while i < prec {
+                out = out + "0";
+                i = i + 1;
+            }
+            if 1.0 / f < 0.0 {
+                return "-" + out;
+            }
+            return out;
+        }
+        if 1.0 / f < 0.0 { return "-0"; }
+        return "0";
+    }
+    let mut m: float = f;
+    if m < 0.0 { m = 0.0 - m; }
+    let mut e: int = 0;
+    while m >= 10.0 {
+        m = m / 10.0;
+        e = e + 1;
+    }
+    while m < 1.0 {
+        m = m * 10.0;
+        e = e - 1;
+    }
+    let mut body: str = "";
+    if e < -4 || e >= prec {
+        body = format_sci(f, prec - 1, upper);
+        if !alt {
+            body = trim_g_zeros(body);
+        }
+        return body;
+    }
+    let frac_prec: int = prec - 1 - e;
+    body = format_fixed(f, frac_prec);
+    if !alt && contains_str(body, ".") {
+        while substr(body, len(body) - 1, 1) == "0" {
+            body = substr(body, 0, len(body) - 1);
+        }
+        if substr(body, len(body) - 1, 1) == "." {
+            body = substr(body, 0, len(body) - 1);
+        }
+    }
+    return body;
+}
+
+fn trim_g_zeros(body: str) -> str {
+    // Scientific form: trim mantissa zeros before e/E.
+    let mut epos: int = -1;
+    let mut i: int = 0;
+    while i < len(body) {
+        if body[i] == "e" || body[i] == "E" {
+            epos = i;
+        }
+        i = i + 1;
+    }
+    if epos == -1 {
+        return body;
+    }
+    let mut mant: str = substr(body, 0, epos);
+    let tail: str = substr(body, epos, len(body) - epos);
+    if contains_str(mant, ".") {
+        while substr(mant, len(mant) - 1, 1) == "0" {
+            mant = substr(mant, 0, len(mant) - 1);
+        }
+        if substr(mant, len(mant) - 1, 1) == "." {
+            mant = substr(mant, 0, len(mant) - 1);
+        }
+    }
+    return mant + tail;
+}
+
+fn contains_str(s: str, needle: str) -> bool {
+    let mut i: int = 0;
+    while i + len(needle) <= len(s) {
+        if substr(s, i, len(needle)) == needle {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn has_prefix(s: str, prefix: str) -> bool {
+    return substr(s, 0, len(prefix)) == prefix;
+}
+
+// repr with non-ASCII escaped, for %a.
+fn py_ascii_repr(s: str) -> str {
+    let mut out: str = "'";
+    let mut i: int = 0;
+    while i < len(s) {
+        let d: Decoded = utf8_decode_at(s, i, false);
+        if !d.ok || d.cp >= 127 {
+            if d.ok && d.cp >= 65536 {
+                out = out + "\\U"
+                    + substr("00000000", 0,
+                        8 - len(hex4(d.cp / 65536)))
+                    + hex4(d.cp / 65536)
+                    + hex4(d.cp % 65536);
+                i = i + d.width;
+            } else if d.ok && d.cp >= 256 {
+                out = out + "\\u" + hex4(d.cp);
+                i = i + d.width;
+            } else if d.ok {
+                out = out + "\\x"
+                    + substr(hex4(d.cp), 2, 2);
+                i = i + d.width;
+            } else {
+                out = out + "\\x"
+                    + substr(hex4(char_at(s, i)), 2, 2);
+                i = i + 1;
+            }
+        } else if d.cp == 39 {
+            out = out + "\\'";
+            i = i + 1;
+        } else if d.cp == 92 {
+            out = out + "\\\\";
+            i = i + 1;
+        } else if d.cp == 10 {
+            out = out + "\\n";
+            i = i + 1;
+        } else if d.cp == 13 {
+            out = out + "\\r";
+            i = i + 1;
+        } else if d.cp == 9 {
+            out = out + "\\t";
+            i = i + 1;
+        } else if d.cp < 32 {
+            out = out + "\\x"
+                + substr(hex4(d.cp), 2, 2);
+            i = i + 1;
+        } else {
+            out = out + substr(s, i, 1);
+            i = i + 1;
+        }
+    }
+    return out + "'";
+}
+
+fn int_base_str(n: int, base: int,
+                upper: bool) -> str {
+    if n == 0 { return "0"; }
+    let mut digits: str = "0123456789abcdef";
+    if upper {
+        digits = "0123456789ABCDEF";
+    }
+    let mut v: int = n;
+    let mut out: str = "";
+    while v != 0 {
+        let mut d: int = v % base;
+        if d < 0 { d = 0 - d; }
+        out = substr(digits, d, 1) + out;
+        v = v / base;
+    }
+    if n < 0 {
+        out = "-" + out;
+    }
+    return out;
+}
+
+fn py_percent_format(fmt: str, arg: Val,
+                     doc: JDoc) -> Val {
+    let mut out: str = "";
+    let mut used: bool = false;
+    let mut i: int = 0;
+    while i < len(fmt) {
+        if fmt[i] != "%" {
+            out = out + fmt[i];
+            i = i + 1;
+        } else {
+            let spec_start: int = i;
+            i = i + 1;
+            if i >= len(fmt) {
+                return val_err("incomplete format");
+            }
+            if fmt[i] == "%" {
+                out = out + "%";
+                i = i + 1;
+            } else {
+                if fmt[i] == "(" {
+                    return val_err("format requires "
+                        + "a mapping");
+                }
+                let mut left: bool = false;
+                let mut zero: bool = false;
+                let mut plus: bool = false;
+                let mut space: bool = false;
+                let mut alt: bool = false;
+                let mut scanning: bool = true;
+                while scanning && i < len(fmt) {
+                    let fc: str = fmt[i];
+                    if fc == "-" {
+                        left = true;
+                        i = i + 1;
+                    } else if fc == "0" {
+                        zero = true;
+                        i = i + 1;
+                    } else if fc == "+" {
+                        plus = true;
+                        i = i + 1;
+                    } else if fc == " " {
+                        space = true;
+                        i = i + 1;
+                    } else if fc == "#" {
+                        alt = true;
+                        i = i + 1;
+                    } else {
+                        scanning = false;
+                    }
+                }
+                let mut width: int = 0;
+                if i < len(fmt) && fmt[i] == "*" {
+                    return val_err("not enough "
+                        + "arguments for format string");
+                }
+                while i < len(fmt)
+                    && is_digit_c(fmt[i]) {
+                    width = width * 10
+                        + char_at(fmt, i) - 48;
+                    if width > 1000000 {
+                        return val_err("format width "
+                            + "too large");
+                    }
+                    i = i + 1;
+                }
+                let mut prec: int = -1;
+                if i < len(fmt) && fmt[i] == "." {
+                    i = i + 1;
+                    if i < len(fmt) && fmt[i] == "*" {
+                        return val_err("not enough "
+                            + "arguments for format "
+                            + "string");
+                    }
+                    prec = 0;
+                    while i < len(fmt)
+                        && is_digit_c(fmt[i]) {
+                        prec = prec * 10
+                            + char_at(fmt, i) - 48;
+                        if prec > 1000 {
+                            return val_err("format "
+                                + "precision too large");
+                        }
+                        i = i + 1;
+                    }
+                }
+                // Length modifiers are ignored, as in
+                // Python.
+                while i < len(fmt)
+                    && (fmt[i] == "h" || fmt[i] == "l"
+                        || fmt[i] == "L") {
+                    i = i + 1;
+                }
+                if i >= len(fmt) {
+                    return val_err("incomplete format");
+                }
+                let conv: str = fmt[i];
+                i = i + 1;
+                if used {
+                    return val_err("not enough "
+                        + "arguments for format string");
+                }
+                used = true;
+                let piece: Val = percent_convert(conv,
+                    arg, prec, plus, space, alt,
+                    i - 1, doc);
+                if piece.err != "" {
+                    return piece;
+                }
+                let mut sign_len: int = 0;
+                if len(piece.s) > 0
+                    && (piece.s[0] == "-"
+                        || piece.s[0] == "+"
+                        || piece.s[0] == " ") {
+                    sign_len = 1;
+                    if alt && len(piece.s) > 2
+                        && piece.s[1] == "0"
+                        && (piece.s[2] == "x"
+                            || piece.s[2] == "X"
+                            || piece.s[2] == "o") {
+                        sign_len = 3;
+                    }
+                } else if alt && len(piece.s) > 1
+                    && piece.s[0] == "0"
+                    && (piece.s[1] == "x"
+                        || piece.s[1] == "X"
+                        || piece.s[1] == "o") {
+                    sign_len = 2;
+                }
+                let numeric_conv: bool =
+                    conv == "d" || conv == "i"
+                    || conv == "u" || conv == "o"
+                    || conv == "x" || conv == "X"
+                    || conv == "e" || conv == "E"
+                    || conv == "f" || conv == "F"
+                    || conv == "g" || conv == "G";
+                out = out + pad_field(piece.s, width,
+                    left, zero && numeric_conv,
+                    sign_len);
+            }
+        }
+    }
+    if !used {
+        return val_err("not all arguments converted "
+            + "during string formatting");
+    }
+    return val_str(out);
+}
+
+fn percent_convert(conv: str, arg: Val, prec: int,
+                   plus: bool, space: bool,
+                   alt: bool, spec_start: int,
+                   doc: JDoc) -> Val {
+    if conv == "s" || conv == "r" || conv == "a" {
+        let mut body: str = "";
+        if conv == "s" {
+            if arg.kind == 9 {
+                return val_err("formatting a "
+                    + type_name(arg)
+                    + " value is not supported");
+            }
+            body = py_str(arg);
+        } else if arg.kind == 4 {
+            if conv == "r" {
+                body = py_repr_str(arg.s);
+            } else {
+                body = py_ascii_repr(arg.s);
+            }
+        } else {
+            body = py_str(arg);
+        }
+        if prec >= 0 {
+            // Precision truncates by codepoints.
+            let mut cut: int = 0;
+            let mut count: int = 0;
+            while cut < len(body) && count < prec {
+                let d: Decoded = utf8_decode_at(body,
+                    cut, false);
+                if d.ok {
+                    cut = cut + d.width;
+                } else {
+                    cut = cut + 1;
+                }
+                count = count + 1;
+            }
+            body = substr(body, 0, cut);
+        }
+        return val_str(body);
+    }
+    if conv == "c" {
+        if arg.kind == 4 {
+            let d: Decoded = utf8_decode_at(arg.s, 0,
+                false);
+            if len(arg.s) == 0 || !d.ok
+                || d.width != len(arg.s) {
+                return val_err("%c requires int or "
+                    + "char");
+            }
+            return val_str(arg.s);
+        }
+        if arg.kind == 1 || arg.kind == 2 {
+            let cp: int = num_int(arg);
+            if cp == 0 {
+                return val_err("strings containing "
+                    + "NUL are not supported");
+            }
+            if cp < 0 || cp > 1114111 {
+                return val_err("%c arg not in "
+                    + "range(0x110000)");
+            }
+            return val_str(utf8_encode_cp(cp));
+        }
+        return val_err("%c requires int or char");
+    }
+    if conv == "d" || conv == "i" || conv == "u" {
+        let mut n: int = 0;
+        if arg.kind == 1 || arg.kind == 2 {
+            n = num_int(arg);
+        } else if arg.kind == 3 {
+            if is_nan_f(arg.f) {
+                return val_err("cannot convert float "
+                    + "NaN to integer");
+            }
+            if is_inf_f(arg.f) {
+                return val_err("cannot convert float "
+                    + "infinity to integer");
+            }
+            if arg.f >= two_pow_63()
+                || arg.f < 0.0 - two_pow_63() {
+                return val_err("integer result out "
+                    + "of 64-bit range");
+            }
+            n = arg.f as int;
+        } else {
+            return val_err("%" + conv
+                + " format: a real number is required, "
+                + "not " + type_name(arg));
+        }
+        let mut body2: str = itoa(n);
+        if prec >= 0 {
+            let mut digits: str = body2;
+            let mut sign: str = "";
+            if substr(digits, 0, 1) == "-" {
+                sign = "-";
+                digits = substr(digits, 1,
+                    len(digits) - 1);
+            }
+            if prec == 0 && n == 0 {
+                digits = "";
+            }
+            while len(digits) < prec {
+                digits = "0" + digits;
+            }
+            body2 = sign + digits;
+        }
+        return val_str(sign_prefix(body2, plus, space));
+    }
+    if conv == "o" || conv == "x" || conv == "X" {
+        if arg.kind != 1 && arg.kind != 2 {
+            return val_err("%" + conv
+                + " format: an integer is required, "
+                + "not " + type_name(arg));
+        }
+        let n2: int = num_int(arg);
+        let mut base: int = 16;
+        if conv == "o" { base = 8; }
+        let mut body3: str = int_base_str(n2, base,
+            conv == "X");
+        if prec >= 0 {
+            let mut digits2: str = body3;
+            let mut sign2: str = "";
+            if substr(digits2, 0, 1) == "-" {
+                sign2 = "-";
+                digits2 = substr(digits2, 1,
+                    len(digits2) - 1);
+            }
+            if prec == 0 && n2 == 0 {
+                digits2 = "";
+            }
+            while len(digits2) < prec {
+                digits2 = "0" + digits2;
+            }
+            body3 = sign2 + digits2;
+        }
+        if alt && n2 != 0 {
+            let mut prefix: str = "0x";
+            if conv == "X" { prefix = "0X"; }
+            if conv == "o" { prefix = "0o"; }
+            if substr(body3, 0, 1) == "-" {
+                body3 = "-" + prefix
+                    + substr(body3, 1, len(body3) - 1);
+            } else {
+                body3 = prefix + body3;
+            }
+        }
+        return val_str(sign_prefix(body3, plus, space));
+    }
+    if conv == "e" || conv == "E" || conv == "f"
+        || conv == "F" || conv == "g" || conv == "G" {
+        if !is_numeric(arg) {
+            return val_err("must be real number, not "
+                + type_name(arg));
+        }
+        let f: float = num_float(arg);
+        let upper: bool = conv == "E" || conv == "F"
+            || conv == "G";
+        if is_nan_f(f) {
+            if upper {
+                return val_str(sign_prefix("NAN", plus,
+                    space));
+            }
+            return val_str(sign_prefix("nan", plus,
+                space));
+        }
+        if is_inf_f(f) {
+            let mut word: str = "inf";
+            if upper { word = "INF"; }
+            if f < 0.0 {
+                return val_str("-" + word);
+            }
+            return val_str(sign_prefix(word, plus,
+                space));
+        }
+        let mut p: int = prec;
+        if p < 0 { p = 6; }
+        let mut body4: str = "";
+        if conv == "e" || conv == "E" {
+            body4 = format_sci(f, p, upper);
+            if alt && !contains_str(body4, ".") {
+                // Insert the point before the exponent.
+                let mut epos: int = 0;
+                while body4[epos] != "e"
+                    && body4[epos] != "E" {
+                    epos = epos + 1;
+                }
+                body4 = substr(body4, 0, epos) + "."
+                    + substr(body4, epos,
+                        len(body4) - epos);
+            }
+        } else if conv == "f" || conv == "F" {
+            body4 = format_fixed(f, p);
+            if alt && !contains_str(body4, ".") {
+                body4 = body4 + ".";
+            }
+        } else {
+            body4 = format_g(f, p, upper, alt);
+        }
+        return val_str(sign_prefix(body4, plus, space));
+    }
+    return val_err("unsupported format character '"
+        + conv + "' (0x"
+        + substr(hex4(char_at(conv, 0)), 2, 2)
+        + ") at index " + itoa(spec_start));
+}
+
+fn sign_prefix(body: str, plus: bool,
+               space: bool) -> str {
+    if len(body) > 0 && body[0] == "-" {
+        return body;
+    }
+    if plus {
+        return "+" + body;
+    }
+    if space {
+        return " " + body;
+    }
+    return body;
+}
+
+// --- Model checking ----------------------------------------------
+// BFS over reachable states in action order, as the
+// Python original: the initial invariant is checked
+// first (one state), a newly discovered state counts
+// toward max_states before its invariant is checked
+// (exceeding the limit is INCONCLUSIVE, exit 1), and
+// the first violating state found is a shortest
+// counterexample through parent links.
+
+struct Mc {
+    doc: JDoc;
+    st_start: [int];
+    st_len: [int];
+    st_parent: [int];
+    act_kind: [int];
+    act_i: [int];
+    act_f: [float];
+    act_b: [bool];
+    act_s: [str];
+    act_aux: [int];
+    pool_name: [str];
+    pool_kind: [int];
+    pool_i: [int];
+    pool_f: [float];
+    pool_b: [bool];
+    pool_s: [str];
+    pool_aux: [int];
+    bucket_head: [int];
+    st_bucket_next: [int];
+}
+
+fn mc_new(mut doc: JDoc) -> Mc {
+    return Mc { doc: doc, st_start: [], st_len: [],
+        st_parent: [], act_kind: [], act_i: [],
+        act_f: [], act_b: [], act_s: [], act_aux: [],
+        pool_name: [], pool_kind: [], pool_i: [],
+        pool_f: [], pool_b: [], pool_s: [],
+        pool_aux: [], bucket_head: mc_buckets(),
+        st_bucket_next: [] };
+}
+
+fn mc_buckets() -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < 4096 {
+        push(out, -1);
+        i = i + 1;
+    }
+    return out;
+}
+
+// Canonical state key for hash bucketing: sorted
+// names with typed values, numbers normalized so
+// 1 == True == 1.0 share a key (and NaN equals NaN,
+// the named limit). Bucket members are still compared
+// exactly with state_val_equal.
+fn mc_state_key(env: Env) -> str {
+    let mut order: [int] = [];
+    let mut i: int = 0;
+    while i < len(env.names) {
+        push(order, i);
+        i = i + 1;
+    }
+    i = 1;
+    while i < len(order) {
+        let mut j: int = i;
+        while j > 0
+            && env.names[order[j - 1]]
+                > env.names[order[j]] {
+            let tmp: int = order[j - 1];
+            order[j - 1] = order[j];
+            order[j] = tmp;
+            j = j - 1;
+        }
+        i = i + 1;
+    }
+    let mut key: str = "";
+    i = 0;
+    while i < len(order) {
+        let v: Val = env_val(env, order[i]);
+        key = key + itoa(len(env.names[order[i]]))
+            + ":" + env.names[order[i]] + "=";
+        if v.kind == 0 {
+            key = key + "n;";
+        } else if is_numeric(v) {
+            if v.kind == 3 && is_nan_f(v.f) {
+                key = key + "nan;";
+            } else if v.kind == 3
+                && (v.f >= two_pow_63()
+                    || v.f < 0.0 - two_pow_63()
+                    || v.f != (v.f as int) as float) {
+                key = key + "f" + float_repr(v.f) + ";";
+            } else if v.kind == 3 {
+                key = key + "i" + itoa(v.f as int) + ";";
+            } else {
+                key = key + "i" + itoa(num_int(v)) + ";";
+            }
+        } else if v.kind == 4 {
+            key = key + "s" + itoa(len(v.s)) + ":"
+                + v.s + ";";
+        } else {
+            key = key + "?;";
+        }
+        i = i + 1;
+    }
+    return key;
+}
+
+fn mc_hash(key: str) -> int {
+    let mut h: int = 5381;
+    let mut i: int = 0;
+    while i < len(key) {
+        h = (h * 33 + char_at(key, i)) % 4096;
+        i = i + 1;
+    }
+    return h;
+}
+
+fn copy_strs(src: [str]) -> [str] {
+    let mut out: [str] = [];
+    let mut i: int = 0;
+    while i < len(src) {
+        push(out, src[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn copy_ints(src: [int]) -> [int] {
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(src) {
+        push(out, src[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn copy_floats(src: [float]) -> [float] {
+    let mut out: [float] = [];
+    let mut i: int = 0;
+    while i < len(src) {
+        push(out, src[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn copy_bools(src: [bool]) -> [bool] {
+    let mut out: [bool] = [];
+    let mut i: int = 0;
+    while i < len(src) {
+        push(out, src[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn env_clone(env: Env) -> Env {
+    return Env { names: copy_strs(env.names),
+        kinds: copy_ints(env.kinds),
+        ivals: copy_ints(env.ivals),
+        fvals: copy_floats(env.fvals),
+        bvals: copy_bools(env.bvals),
+        svals: copy_strs(env.svals),
+        auxs: copy_ints(env.auxs) };
+}
+
+struct McRes {
+    mc: Mc;
+    id: int;
+}
+
+fn mc_add_state(mut mc: Mc, env: Env,
+                parent: int) -> McRes {
+    push(mc.st_start, len(mc.pool_name));
+    push(mc.st_len, len(env.names));
+    push(mc.st_parent, parent);
+    push(mc.act_kind, -1);
+    push(mc.act_i, 0);
+    push(mc.act_f, 0.0);
+    push(mc.act_b, false);
+    push(mc.act_s, "");
+    push(mc.act_aux, 0);
+    let bucket: int = mc_hash(mc_state_key(env));
+    push(mc.st_bucket_next, mc.bucket_head[bucket]);
+    mc.bucket_head[bucket] = len(mc.st_start) - 1;
+    let mut i: int = 0;
+    while i < len(env.names) {
+        push(mc.pool_name, env.names[i]);
+        push(mc.pool_kind, env.kinds[i]);
+        push(mc.pool_i, env.ivals[i]);
+        push(mc.pool_f, env.fvals[i]);
+        push(mc.pool_b, env.bvals[i]);
+        push(mc.pool_s, env.svals[i]);
+        push(mc.pool_aux, env.auxs[i]);
+        i = i + 1;
+    }
+    return McRes { mc: mc, id: len(mc.st_start) - 1 };
+}
+
+fn mc_env(mc: Mc, id: int) -> Env {
+    let mut e: Env = env_new();
+    let start: int = mc.st_start[id];
+    let mut i: int = 0;
+    while i < mc.st_len[id] {
+        push(e.names, mc.pool_name[start + i]);
+        push(e.kinds, mc.pool_kind[start + i]);
+        push(e.ivals, mc.pool_i[start + i]);
+        push(e.fvals, mc.pool_f[start + i]);
+        push(e.bvals, mc.pool_b[start + i]);
+        push(e.svals, mc.pool_s[start + i]);
+        push(e.auxs, mc.pool_aux[start + i]);
+        i = i + 1;
+    }
+    return e;
+}
+
+// State identity: same variable set with Python-equal
+// values (1 == True == 1.0), except NaN counts as
+// equal to NaN so a NaN state is seen once (named
+// limit in the header).
+fn state_val_equal(a: Val, b: Val) -> bool {
+    if is_numeric(a) && is_numeric(b) {
+        if a.kind == 3 && b.kind == 3
+            && is_nan_f(a.f) && is_nan_f(b.f) {
+            return true;
+        }
+        return cmp_numeric(a, b) == 0;
+    }
+    if a.kind != b.kind { return false; }
+    if a.kind == 0 { return true; }
+    if a.kind == 4 { return a.s == b.s; }
+    return false;
+}
+
+fn mc_state_seen(mc: Mc, env: Env) -> bool {
+    let bucket: int = mc_hash(mc_state_key(env));
+    let mut id: int = mc.bucket_head[bucket];
+    while id != -1 {
+        if mc.st_len[id] == len(env.names) {
+            let other: Env = mc_env(mc, id);
+            let mut same: bool = true;
+            let mut i: int = 0;
+            while i < len(env.names) && same {
+                let j: int = env_index(other,
+                    env.names[i]);
+                if j == -1
+                    || !state_val_equal(
+                        env_val(env, i),
+                        env_val(other, j)) {
+                    same = false;
+                }
+                i = i + 1;
+            }
+            if same {
+                return true;
+            }
+        }
+        id = mc.st_bucket_next[id];
+    }
+    return false;
+}
+
+// json.dumps(state, sort_keys=True) for one state.
+// Returns "" when a value is non-scalar (the caller
+// turns that into the named error).
+fn dump_state(env: Env) -> str {
+    let mut order: [int] = [];
+    let mut i: int = 0;
+    while i < len(env.names) {
+        push(order, i);
+        i = i + 1;
+    }
+    // Insertion sort by name (byte order is codepoint
+    // order for UTF-8).
+    i = 1;
+    while i < len(order) {
+        let mut j: int = i;
+        while j > 0
+            && env.names[order[j - 1]]
+                > env.names[order[j]] {
+            let tmp: int = order[j - 1];
+            order[j - 1] = order[j];
+            order[j] = tmp;
+            j = j - 1;
+        }
+        i = i + 1;
+    }
+    let mut out: str = "{";
+    i = 0;
+    while i < len(order) {
+        let v: Val = env_val(env, order[i]);
+        if v.kind == 9 {
+            return "";
+        }
+        if i > 0 {
+            out = out + ", ";
+        }
+        out = out + json_escape_str(env.names[order[i]])
+            + ": " + json_dump_val(v);
+        i = i + 1;
+    }
+    return out + "}";
+}
+
+fn mc_fail(msg: str) -> int {
+    eprintln("qasida: modelcheck: " + msg);
+    return 1;
+}
+
+fn node_type_name(doc: JDoc, id: int) -> str {
+    let k: int = doc.kind[id];
+    if k == 0 { return "NoneType"; }
+    if k == 1 { return "bool"; }
+    if k == 2 { return "int"; }
+    if k == 3 { return "float"; }
+    if k == 4 { return "str"; }
+    if k == 5 { return "list"; }
+    return "dict";
+}
+
+// int(spec.get("max_states", 100000)) with Python's
+// conversions: bool, float truncation, and a decimal
+// string with optional sign, surrounding whitespace,
+// and underscores between digits. Magnitudes beyond
+// 64 bits saturate, which no reachable state count can
+// distinguish.
+fn convert_max_states(doc: JDoc, node: int) -> Val {
+    if node == -1 {
+        return val_int(100000);
+    }
+    let k: int = doc.kind[node];
+    if k == 2 {
+        return val_int(doc.ival[node]);
+    }
+    if k == 1 {
+        if doc.bval[node] {
+            return val_int(1);
+        }
+        return val_int(0);
+    }
+    if k == 3 {
+        let f: float = doc.fval[node];
+        if is_nan_f(f) {
+            return val_err("cannot convert float NaN "
+                + "to integer");
+        }
+        if is_inf_f(f) {
+            return val_err("cannot convert float "
+                + "infinity to integer");
+        }
+        if f >= two_pow_63() {
+            return val_int(9223372036854775807);
+        }
+        if f < 0.0 - two_pow_63() {
+            return val_int(-9223372036854775807 - 1);
+        }
+        return val_int(f as int);
+    }
+    if k == 4 {
+        let s: str = doc.sval[node];
+        let mut a: int = 0;
+        let mut b: int = len(s);
+        while a < b && is_space_byte(s[a]) {
+            a = a + 1;
+        }
+        while b > a && is_space_byte(s[b - 1]) {
+            b = b - 1;
+        }
+        let mut neg: bool = false;
+        if a < b && (s[a] == "+" || s[a] == "-") {
+            neg = s[a] == "-";
+            a = a + 1;
+        }
+        let mut v: int = 0;
+        let mut digits: int = 0;
+        let mut prev_digit: bool = false;
+        let mut saturated: bool = false;
+        let mut i: int = a;
+        while i < b {
+            let c: str = s[i];
+            if is_digit_c(c) {
+                digits = digits + 1;
+                prev_digit = true;
+                if !saturated {
+                    if v > 922337203685477580 {
+                        saturated = true;
+                    } else {
+                        v = v * 10 + char_at(s, i) - 48;
+                    }
+                }
+            } else if c == "_" && prev_digit
+                && i + 1 < b && is_digit_c(s[i + 1]) {
+                prev_digit = false;
+            } else {
+                return val_err("invalid literal for "
+                    + "int() with base 10: "
+                    + py_repr_str(s));
+            }
+            i = i + 1;
+        }
+        if digits == 0 {
+            return val_err("invalid literal for int() "
+                + "with base 10: " + py_repr_str(s));
+        }
+        if saturated {
+            if neg {
+                return val_int(-9223372036854775807 - 1);
+            }
+            return val_int(9223372036854775807);
+        }
+        if neg {
+            return val_int(0 - v);
+        }
+        return val_int(v);
+    }
+    return val_err("int() argument must be a string, "
+        + "a bytes-like object or a real number, not '"
+        + node_type_name(doc, node) + "'");
+}
+
+fn is_space_byte(c: str) -> bool {
+    return c == " " || c == "\t" || c == "\n"
+        || c == "\r" || char_at(c, 0) == 11
+        || char_at(c, 0) == 12;
+}
+
+// Print the FAIL report for a counterexample ending at
+// state target (or the initial state when target is
+// -1 and init_env is the whole path).
+fn print_counterexample(mc: Mc, target: int,
+                        init_env: Env,
+                        states: int) -> int {
+    let mut path: [int] = [];
+    if target == -1 {
+        let dumped: str = dump_state(init_env);
+        if dumped == "" && len(init_env.names) > 0 {
+            return mc_fail("variable values must be "
+                + "scalars (null, bool, number, "
+                + "string), not arrays or objects");
+        }
+        println("modelcheck: FAIL, invariant violated "
+            + "(" + itoa(states)
+            + " states explored), shortest "
+            + "counterexample:");
+        println("  init: " + dumped);
+        return 1;
+    }
+    let mut cur: int = target;
+    while cur != -1 {
+        push(path, cur);
+        cur = mc.st_parent[cur];
+    }
+    // Reverse into discovery order.
+    let mut ordered: [int] = [];
+    let mut i: int = len(path) - 1;
+    while i >= 0 {
+        push(ordered, path[i]);
+        i = i - 1;
+    }
+    // Check every step renders before printing any.
+    let mut lines: [str] = [];
+    i = 0;
+    while i < len(ordered) {
+        let id: int = ordered[i];
+        let env: Env = mc_env(mc, id);
+        let dumped2: str = dump_state(env);
+        if dumped2 == "" && len(env.names) > 0 {
+            return mc_fail("variable values must be "
+                + "scalars (null, bool, number, "
+                + "string), not arrays or objects");
+        }
+        let mut action: str = "init";
+        if mc.act_kind[id] != -1 {
+            let av: Val = Val {
+                kind: mc.act_kind[id],
+                i: mc.act_i[id], f: mc.act_f[id],
+                b: mc.act_b[id], s: mc.act_s[id],
+                aux: mc.act_aux[id], err: "" };
+            if av.kind == 9 {
+                return mc_fail("action names must be "
+                    + "scalars (null, bool, number, "
+                    + "string), not arrays or objects");
+            }
+            if truthy(av, mc.doc) {
+                action = py_str(av);
+            }
+        }
+        push(lines, "  " + action + ": " + dumped2);
+        i = i + 1;
+    }
+    println("modelcheck: FAIL, invariant violated ("
+        + itoa(states) + " states explored), shortest "
+        + "counterexample:");
+    i = 0;
+    while i < len(lines) {
+        println(lines[i]);
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn run_modelcheck(path: str) -> int {
+    if is_dir(path) {
+        eprintln("qasida: error: [Errno 21] Is a "
+            + "directory: '" + path + "'");
+        return 1;
+    }
+    if !file_exists(path) {
+        eprintln("qasida: error: file not found: "
+            + path);
+        return 1;
+    }
+    let text: str = read_file(path);
+    let parsed: JParse = j_parse(text);
+    let doc: JDoc = parsed.doc;
+    if doc.err != "" {
+        return mc_fail(doc.err);
+    }
+    let root: int = parsed.root;
+    if doc.kind[root] != 6 {
+        return mc_fail("spec must be a JSON object");
+    }
+    let vars_node: int = j_get(doc, root, "vars");
+    if vars_node == -1 {
+        return mc_fail("'vars'");
+    }
+    if doc.kind[vars_node] != 6 {
+        return mc_fail("vars must be a JSON object");
+    }
+    let mut initial: Env = env_new();
+    let mut c: int = doc.first[vars_node];
+    while c != -1 {
+        initial = env_set(initial, doc.key[c],
+            j_node_val(doc, c));
+        c = doc.next[c];
+    }
+    let actions_node: int = j_get(doc, root, "actions");
+    let invariant_node: int = j_get(doc, root,
+        "invariant");
+    if invariant_node == -1 {
+        return mc_fail("'invariant'");
+    }
+    let max_val: Val = convert_max_states(doc,
+        j_get(doc, root, "max_states"));
+    if max_val.err != "" {
+        return mc_fail(max_val.err);
+    }
+    let max_states: int = max_val.i;
+    if doc.kind[invariant_node] != 4 {
+        return mc_fail("invariant must be a string");
+    }
+    let invariant_text: str = doc.sval[invariant_node];
+    let mut cache: ExprCache = cache_new();
+    let init_res: CacheRes = eval_cached(cache,
+        invariant_text, initial, doc);
+    cache = init_res.cache;
+    let init_check: Val = init_res.val;
+    if init_check.err != "" {
+        return mc_fail(init_check.err);
+    }
+    let mut mc: Mc = mc_new(doc);
+    if !truthy(init_check, doc) {
+        return print_counterexample(mc, -1, initial, 1);
+    }
+    // The Python original builds the seen set here,
+    // which is where a non-scalar variable value fails.
+    let mut vi: int = 0;
+    while vi < len(initial.names) {
+        if initial.kinds[vi] == 9 {
+            return mc_fail("unhashable type: '"
+                + initial.svals[vi] + "'");
+        }
+        vi = vi + 1;
+    }
+    let added: McRes = mc_add_state(mc, initial, -1);
+    mc = added.mc;
+    let mut queue: [int] = [added.id];
+    let mut head: int = 0;
+    while head < len(queue) {
+        let state_id: int = queue[head];
+        head = head + 1;
+        let state: Env = mc_env(mc, state_id);
+        if actions_node != -1
+            && doc.kind[actions_node] != 5 {
+            let tn: str = node_type_name(doc,
+                actions_node);
+            if tn == "dict" || tn == "str" {
+                return mc_fail("'str' object has no "
+                    + "attribute 'get'");
+            }
+            return mc_fail("'" + tn
+                + "' object is not iterable");
+        }
+        let mut action_node: int = -1;
+        if actions_node != -1 {
+            action_node = doc.first[actions_node];
+        }
+        while action_node != -1 {
+            if doc.kind[action_node] != 6 {
+                return mc_fail("'"
+                    + node_type_name(doc, action_node)
+                    + "' object has no attribute 'get'");
+            }
+            let guard_node: int = j_get(doc,
+                action_node, "guard");
+            let mut guard: str = "True";
+            if guard_node != -1 {
+                if doc.kind[guard_node] != 4 {
+                    return mc_fail("guard must be "
+                        + "a string");
+                }
+                guard = doc.sval[guard_node];
+            }
+            let guard_res: CacheRes = eval_cached(
+                cache, guard, state, doc);
+            cache = guard_res.cache;
+            let guard_val: Val = guard_res.val;
+            if guard_val.err != "" {
+                return mc_fail(guard_val.err);
+            }
+            if truthy(guard_val, doc) {
+                let set_node: int = j_get(doc,
+                    action_node, "set");
+                if set_node != -1
+                    && doc.kind[set_node] != 6 {
+                    return mc_fail("'"
+                        + node_type_name(doc, set_node)
+                        + "' object has no attribute "
+                        + "'items'");
+                }
+                // Deduplicate set entries: first
+                // position, last value, as a Python
+                // dict keeps them; overwritten
+                // expressions never evaluate.
+                let mut set_names: [str] = [];
+                let mut set_nodes: [int] = [];
+                if set_node != -1 {
+                    let mut sc: int = doc.first[set_node];
+                    while sc != -1 {
+                        let mut found: int = -1;
+                        let mut si: int = 0;
+                        while si < len(set_names) {
+                            if set_names[si]
+                                == doc.key[sc] {
+                                found = si;
+                            }
+                            si = si + 1;
+                        }
+                        if found == -1 {
+                            push(set_names, doc.key[sc]);
+                            push(set_nodes, sc);
+                        } else {
+                            set_nodes[found] = sc;
+                        }
+                        sc = doc.next[sc];
+                    }
+                }
+                let mut nxt: Env = env_clone(state);
+                let mut new_vals: Env = env_new();
+                let mut si2: int = 0;
+                let mut set_err: str = "";
+                while si2 < len(set_names)
+                    && set_err == "" {
+                    let node: int = set_nodes[si2];
+                    let mut value: Val = val_null();
+                    if doc.kind[node] == 4 {
+                        let set_res: CacheRes =
+                            eval_cached(cache,
+                                doc.sval[node], state,
+                                doc);
+                        cache = set_res.cache;
+                        value = set_res.val;
+                    } else {
+                        value = j_node_val(doc, node);
+                    }
+                    if value.err != "" {
+                        set_err = value.err;
+                    } else {
+                        new_vals = env_set(new_vals,
+                            set_names[si2], value);
+                    }
+                    si2 = si2 + 1;
+                }
+                if set_err != "" {
+                    return mc_fail(set_err);
+                }
+                si2 = 0;
+                while si2 < len(set_names) {
+                    let v: Val = env_val(new_vals,
+                        env_index(new_vals,
+                            set_names[si2]));
+                    if v.kind == 9 {
+                        return mc_fail(
+                            "unhashable type: '"
+                            + v.s + "'");
+                    }
+                    nxt = env_set(nxt, set_names[si2], v);
+                    si2 = si2 + 1;
+                }
+                if !mc_state_seen(mc, nxt) {
+                    let added2: McRes = mc_add_state(
+                        mc, nxt, state_id);
+                    mc = added2.mc;
+                    let count: int = len(mc.st_start);
+                    if count > max_states {
+                        println("modelcheck: "
+                            + "INCONCLUSIVE, state "
+                            + "limit " + itoa(max_states)
+                            + " reached; inconclusive, "
+                            + "not verified");
+                        return 1;
+                    }
+                    let name_node: int = j_get(doc,
+                        action_node, "name");
+                    if name_node == -1 {
+                        return mc_fail("'name'");
+                    }
+                    let name_val: Val = j_node_val(doc,
+                        name_node);
+                    mc.act_kind[added2.id] = name_val.kind;
+                    mc.act_i[added2.id] = name_val.i;
+                    mc.act_f[added2.id] = name_val.f;
+                    mc.act_b[added2.id] = name_val.b;
+                    mc.act_s[added2.id] = name_val.s;
+                    mc.act_aux[added2.id] = name_val.aux;
+                    let check_res: CacheRes =
+                        eval_cached(cache,
+                            invariant_text, nxt, doc);
+                    cache = check_res.cache;
+                    let check: Val = check_res.val;
+                    if check.err != "" {
+                        return mc_fail(check.err);
+                    }
+                    if !truthy(check, doc) {
+                        return print_counterexample(
+                            mc, added2.id, initial,
+                            count);
+                    }
+                    push(queue, added2.id);
+                }
+            }
+            action_node = doc.next[action_node];
+        }
+    }
+    println("modelcheck: OK, invariant holds in all "
+        + itoa(len(mc.st_start)) + " reachable states");
+    return 0;
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) == 1 {
+        return run_modelcheck(argv[0]);
+    }
+    eprintln("qasida: modelcheck needs a spec file");
+    return 1;
+}

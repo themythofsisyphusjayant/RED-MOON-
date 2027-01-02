@@ -8714,20 +8714,25 @@ fn mt_run_bespoke20(tag: str, mode: int, title: str, prog: str, expected: str, n
         return mt_finish18(ctx, 0, 2);
     }
     if mode == 2 {
-        let helper2: str = "from forge_lang.modelcheck import modelcheck\n"
-            + "bad = {'vars': {'inner': False, 'outer': False}, 'actions': [{'name': 'open_inner', 'guard': 'not inner', 'set': {'inner': True}}, {'name': 'open_outer', 'guard': 'not outer', 'set': {'outer': True}}], 'invariant': 'not (inner and outer)'}\n"
-            + "r = modelcheck(bad)\n"
-            + "print(r['ok'])\n"
-            + "print(','.join(str(s['action']) for s in r['counterexample']))\n"
-            + "good = {'vars': {'inner': False, 'outer': False}, 'actions': [{'name': 'open_inner', 'guard': 'not inner and not outer', 'set': {'inner': True}}, {'name': 'close_inner', 'guard': 'inner', 'set': {'inner': False}}, {'name': 'open_outer', 'guard': 'not outer and not inner', 'set': {'outer': True}}, {'name': 'close_outer', 'guard': 'outer', 'set': {'outer': False}}], 'invariant': 'not (inner and outer)'}\n"
-            + "r = modelcheck(good)\n"
-            + "print(str(r['ok']) + ' ' + str(r['states']))\n"
-            + "try:\n"
-            + "    modelcheck({'vars': {'x': 0}, 'actions': [], 'invariant': \"__import__('os')\"})\n"
-            + "    print('no error')\n"
-            + "except ValueError:\n"
-            + "    print('ValueError')\n"
-            + "from forge_lang.refine import check_refinements\n"
+        // Modelcheck is Qasida now
+        // (tools_qasida/modelcheck.fg;
+        // forge_lang/modelcheck.py deleted): bad/good/
+        // rejects-calls are pinned through the CLI.
+        let spec2: str = scratch_abs + "/spec.json";
+        let _wsp2: bool = write_file(spec2, "{\"vars\": {\"inner\": false, \"outer\": false}, \"actions\": [{\"name\": \"open_inner\", \"guard\": \"not inner\", \"set\": {\"inner\": true}}, {\"name\": \"open_outer\", \"guard\": \"not outer\", \"set\": {\"outer\": true}}], \"invariant\": \"not (inner and outer)\"}");
+        let rmc2: MtRes = mt_forge12(ctx, scrub, "", ["modelcheck", spec2], "", 0);
+        ctx = mt_check18(ctx, 0, "modelcheck bad fails", "modelcheck bad fails", rmc2.rc == 1 && mt_contains(rmc2.out, "invariant violated (4 states explored)"), rmc2.out + rmc2.err);
+        ctx = mt_check18(ctx, 0, "modelcheck shortest path", "modelcheck shortest path", mt_contains(rmc2.out, "  init: {\"inner\": false, \"outer\": false}\n  open_inner: {\"inner\": true, \"outer\": false}\n  open_outer: {\"inner\": true, \"outer\": true}\n"), rmc2.out);
+        let good2: str = scratch_abs + "/good.json";
+        let _wg2: bool = write_file(good2, "{\"vars\": {\"inner\": false, \"outer\": false}, \"actions\": [{\"name\": \"open_inner\", \"guard\": \"not inner and not outer\", \"set\": {\"inner\": true}}, {\"name\": \"close_inner\", \"guard\": \"inner\", \"set\": {\"inner\": false}}, {\"name\": \"open_outer\", \"guard\": \"not outer and not inner\", \"set\": {\"outer\": true}}, {\"name\": \"close_outer\", \"guard\": \"outer\", \"set\": {\"outer\": false}}], \"invariant\": \"not (inner and outer)\"}");
+        let rgood2: MtRes = mt_forge12(ctx, scrub, "", ["modelcheck", good2], "", 0);
+        ctx = mt_check18(ctx, 0, "modelcheck good holds", "modelcheck good holds", rgood2.rc == 0 && rgood2.out == "modelcheck: OK, invariant holds in all 3 reachable states\n", rgood2.out + rgood2.err);
+        let call2: str = scratch_abs + "/call.json";
+        let _wc2: bool = write_file(call2, "{\"vars\": {\"x\": 0}, \"actions\": [], \"invariant\": \"__import__('os')\"}");
+        let rcall2: MtRes = mt_forge12(ctx, scrub, "", ["modelcheck", call2], "", 0);
+        ctx = mt_check18(ctx, 0, "modelcheck rejects calls", "modelcheck rejects calls", rcall2.rc == 1 && mt_contains(rcall2.err, "disallowed expression element: Call"), rcall2.out + rcall2.err);
+        ctx = mt_check18(ctx, 0, "modelcheck CLI exit 1 + path", "modelcheck CLI exit 1 + path", rmc2.rc == 1 && mt_contains(rmc2.out, "open_outer"), rmc2.out);
+        let helper2: str = "from forge_lang.refine import check_refinements\n"
             + "src = '// type Month = int where self >= 1 && self <= 12\\nfn main() -> int { let m: Month = 13; let ok: Month = 6; return m; }\\n'\n"
             + "violations, decls = check_refinements(src)\n"
             + "print('Month' in decls)\n"
@@ -8744,14 +8749,6 @@ fn mt_run_bespoke20(tag: str, mode: int, title: str, prog: str, expected: str, n
             }
             vi2 = vi2 + 1;
         }
-        ctx = mt_check18(ctx, 0, "modelcheck bad fails", "modelcheck bad fails", vals2[0] == "False", rh2.err);
-        ctx = mt_check18(ctx, 0, "modelcheck shortest path", "modelcheck shortest path", vals2[1] == "None,open_inner,open_outer", vals2[1]);
-        ctx = mt_check18(ctx, 0, "modelcheck good holds", "modelcheck good holds", vals2[2] == "True 3", vals2[2]);
-        ctx = mt_check18(ctx, 0, "modelcheck rejects calls", "modelcheck rejects calls", vals2[3] == "ValueError", vals2[3]);
-        let spec2: str = scratch_abs + "/spec.json";
-        let _wsp2: bool = write_file(spec2, "{\"vars\": {\"inner\": false, \"outer\": false}, \"actions\": [{\"name\": \"open_inner\", \"guard\": \"not inner\", \"set\": {\"inner\": true}}, {\"name\": \"open_outer\", \"guard\": \"not outer\", \"set\": {\"outer\": true}}], \"invariant\": \"not (inner and outer)\"}");
-        let rmc2: MtRes = mt_forge12(ctx, scrub, "", ["modelcheck", spec2], "", 0);
-        ctx = mt_check18(ctx, 0, "modelcheck CLI exit 1 + path", "modelcheck CLI exit 1 + path", rmc2.rc == 1 && mt_contains(rmc2.out, "open_outer"), rmc2.out);
         // Replay tokens are Qasida now (tools_qasida/replay.fg;
         // forge_lang/replay_token.py deleted): shape, parse and
         // deterministic cases are pinned through the CLI.
@@ -8763,8 +8760,8 @@ fn mt_run_bespoke20(tag: str, mode: int, title: str, prog: str, expected: str, n
         ctx = mt_check18(ctx, 0, "replay cases deterministic", "replay cases deterministic", mt_contains(rrun2.out, "cases: 232 445 597 791 599 "), rrun2.out);
         ctx = mt_check18(ctx, 0, "replay CLI make", "replay CLI make", rmake2.rc == 0 && mt_trim(rmake2.out) == tok2, rmake2.out);
         ctx = mt_check18(ctx, 0, "replay CLI run", "replay CLI run", rrun2.rc == 0 && mt_contains(rrun2.out, "minimal failing case = 1"), rrun2.out);
-        ctx = mt_check18(ctx, 0, "refine decl found", "refine decl found", vals2[4] == "True", vals2[4]);
-        ctx = mt_check18(ctx, 0, "refine bad literal flagged", "refine bad literal flagged", vals2[5] == "1 True", vals2[5]);
+        ctx = mt_check18(ctx, 0, "refine decl found", "refine decl found", vals2[0] == "True", vals2[0]);
+        ctx = mt_check18(ctx, 0, "refine bad literal flagged", "refine bad literal flagged", vals2[1] == "1 True", vals2[1]);
         let ref2: str = scratch_abs + "/ref.fg";
         let _wref2: bool = write_file(ref2, extra);
         let rref2: MtRes = mt_forge12(ctx, scrub, " --python", ["check", "--refinements", ref2], "", 0);

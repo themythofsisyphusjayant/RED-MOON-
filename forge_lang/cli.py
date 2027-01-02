@@ -1037,12 +1037,21 @@ def _cmd_verify(args):
 
 
 def _cmd_modelcheck(args):
-    from forge_lang.modelcheck import format_report, modelcheck
-    with open(args.file) as fh:
-        spec = json.load(fh)
-    result = modelcheck(spec)
-    print(format_report(result), end="")
-    return 0 if result["ok"] else 1
+    # The implementation is Qasida
+    # (tools_qasida/modelcheck.fg); this handler only
+    # forwards argv through the shared bootstrap
+    # launcher, as guide/lint/daemon/replay/seal do.
+    # The old forge_lang/modelcheck.py is deleted
+    # (forge_lang Qasida migration slice 3).
+    from forge_lang.bootstrap_launcher import cached_binary, raise_stack
+    try:
+        binary = cached_binary("modelcheck")
+    except OSError as e:
+        print(f"qasida modelcheck: {e}", file=sys.stderr)
+        return 1
+    raise_stack()
+    return subprocess.run([binary, args.file],
+                          check=False).returncode
 
 
 def _cmd_replay(args):

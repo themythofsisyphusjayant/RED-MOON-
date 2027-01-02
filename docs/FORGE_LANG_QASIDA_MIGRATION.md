@@ -69,7 +69,7 @@ CLI-only tool modules.
 | `ranges.py` | 88 | compiler core/helper | — | codegen_rv, codegen_wasm |
 | `seal.py` | 88 | cli leaf — DELETED slice 2 | tools_qasida/seal.fg (slice 2) | cli |
 | `user_tests.py` | 89 | launcher (done) | tools_qasida/user_tests.fg | cli |
-| `modelcheck.py` | 97 | cli leaf | — | cli |
+| `modelcheck.py` | 97 | cli leaf — DELETED slice 3 | tools_qasida/modelcheck.fg (slice 3) | cli |
 | `never.py` | 102 | compiler core/helper | — | codegen_rv, codegen_wasm |
 | `selective_tests.py` | 102 | launcher (done) | tools_qasida/selective.fg | cli |
 | `launcher.py` | 103 | infra (thin exception) | — | - |
@@ -216,15 +216,87 @@ Python API directly.
   seal/verify run builds and caches the Qasida program,
   like guide/lint/replay.
 
+## Slice 3: modelcheck.py deleted (97 lines)
+
+`forge_lang/modelcheck.py` was the next leaf: no
+compiler imports, one consumer (`cli.py`
+`_cmd_modelcheck`), plus the shared harness pinning
+its Python API directly. It had no hosted mirror: a
+JSON spec plus a Python-like guard/invariant/set
+expression evaluator behind an AST whitelist.
+
+- New `forge_lang/tools_qasida/modelcheck.fg` is the
+  implementation. The JSON parser follows the flat
+  node-document shape of `stdlib/json2.fg`, extended
+  for this tool: int and float nodes are distinct,
+  duplicate keys keep every member (extraction takes
+  the last, as Python dicts do), `\u` escapes decode
+  including surrogate pairs, Python json's
+  NaN/Infinity literals are accepted, and malformed
+  input reports the Python decoder's message with
+  line/column. No stdlib expression evaluator could
+  be reused (`stdlib/interp.fg` and `consteval.fg`
+  evaluate Qasida, not the Python-like guard
+  language), so the expression parser/evaluator is
+  new: expressions parse to an AST (calls, attributes,
+  subscripts, displays, comprehensions, lambda,
+  conditional and walrus expressions, and every
+  operator included), validation walks it
+  breadth-first in `ast.walk` order against the same
+  whitelist and state variables with the original's
+  error messages, and only then does evaluation run,
+  with Python semantics for the whitelisted subset
+  (operand-valued and/or, chained comparisons,
+  bool as an int subtype, exact int/float comparison,
+  floor-modulo, printf-style string `%`, string
+  concat/repeat, Python type-error messages). BFS,
+  report lines, state counts, exit codes (0 holds,
+  1 violated or inconclusive), and sorted-key
+  `json.dumps` state dumps (ensure_ascii, float repr)
+  match the deleted module.
+- `_cmd_modelcheck` in `forge_lang/cli.py` only
+  forwards argv through the shared bootstrap
+  launcher; dispatch already routed `modelcheck` to
+  that handler, so only its comment changed.
+- `forge_lang/modelcheck.py` is deleted. Net Python:
+  87 fewer lines (97 deleted, 9 added in cli.py, 1 in
+  dispatch.py).
+- `tests/test_modelcheck_qasida_v1.fg` pins the exact
+  pre-migration behaviour: counterexample, holds,
+  initial-violation, and inconclusive reports;
+  arithmetic, float, chained-comparison, modulo,
+  operand-valued-or, and string state dumps;
+  duplicate keys; escape and unicode dumps; the
+  whitelist rejects (call, attribute, subscript,
+  division, power, conditional, membership, unknown
+  variable on a short-circuited branch) with exact
+  messages; malformed JSON messages; missing file,
+  directory, and the dispatch route. The shared
+  harness's modelcheck case now pins bad/good/
+  rejects-calls through the CLI instead of importing
+  the deleted module.
+- Limits: error paths that raised a Python traceback
+  print one stderr line (`qasida: modelcheck: ...`)
+  and exit 1; syntax errors read `invalid syntax in
+  '<expr>'` rather than Python's detailed
+  SyntaxError. Integers are 64-bit (JSON, literal, or
+  arithmetic overflow is a named error, not a big
+  int); variable, set, and action-name values must be
+  scalars, not arrays/objects; strings may not contain
+  NUL (the runtime's strings are C strings); bytes,
+  complex, and Ellipsis constants and `\N{...}`
+  escapes are rejected by name; JSON nesting is
+  capped at 512 and expression nesting at 200; a NaN
+  state revisited counts as seen (Python's
+  identity-based tuple equality could rediscover it);
+  string repeat results are capped at 1000000 bytes.
+  First `qasida modelcheck` run builds and caches the
+  Qasida program, like guide/lint/replay/seal.
+
 ## Next candidates, with blockers
 
 In leaf order (CLI-only importers, smallest first):
 
-- `modelcheck.py` (97): JSON spec plus a Python-like
-  guard/invariant expression evaluator (AST whitelist).
-  Needs a JSON parser and an expression parser/evaluator
-  in Qasida; no hosted mirror. Portable, larger.
-  Next slice candidate.
 - `capdiff.py` (70): not a leaf in substance — it imports
   checker/compiler/effects to compute capability sets.
   Migrates only with a hosted graph/capability surface.
@@ -244,8 +316,8 @@ In leaf order (CLI-only importers, smallest first):
 - `releasekit.py` (181): CLI-only and import-free, but
   the harness pins its Python API directly
   (explain/fixpoint_compare/sign/verify_signed); migrate
-  with the harness case moved to CLI checks, as slice 1
-  did for replay.
+  with the harness case moved to CLI checks, as slices
+  1-3 did. Next slice candidate.
 - `wit.py` (362) / `wit_component.py` (217): WIT parsing
   and component encoding behind `--wit` builds; portable
   as a tool program once the build path forwards to it.

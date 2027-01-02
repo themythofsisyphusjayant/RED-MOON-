@@ -3,7 +3,8 @@
 // Provide fakes (stdlib/provide.fg: MemFs/PvClock/PvStdio/PvEnv/
 // PvHttp), proptest replay tokens
 // (forge_lang/tools_qasida/replay.fg + `qasida replay`),
-// finite model checking (forge_lang/modelcheck.py
+// finite model checking
+// (forge_lang/tools_qasida/modelcheck.fg
 // + `qasida modelcheck`, shortest counterexample), refinement
 // types (forge_lang/refine.py + `check --refinements` literal scan
 // + stdlib/refine.fg runtime check). Checked existing first:

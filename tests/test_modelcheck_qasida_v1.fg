@@ -1,0 +1,444 @@
+// Own test: Qasida modelcheck implementation parity.
+//
+// forge_lang slice 3 of the forge_lang Qasida migration
+// (docs/FORGE_LANG_QASIDA_MIGRATION.md): the finite
+// model checker moved from forge_lang/modelcheck.py
+// (deleted) to forge_lang/tools_qasida/modelcheck.fg,
+// behind the thin CLI handler in forge_lang/cli.py.
+// This test pins the exact pre-migration CLI behaviour
+// (stdout and stderr bytes, exit codes) for the
+// counterexample, holds, initial-violation, and
+// inconclusive reports; expression arithmetic,
+// chained comparisons, floor-modulo, operand-valued
+// or, string state, and float state dumps; the
+// whitelist rejects (call, attribute, subscript,
+// division, power, conditional, membership, unknown
+// variable, including on a short-circuited branch)
+// with the original's messages; malformed JSON with
+// the Python decoder's messages; duplicate keys
+// (last wins); escape and unicode state dumps; and
+// the missing-file, directory, and dispatch routes.
+// Every expected value below was captured from the
+// Python implementation before deletion. Run from the
+// repo root with
+// `qasida test tests/test_modelcheck_qasida_v1.fg`,
+// through the selective runner, or directly as a
+// program.
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut v: int = n;
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    return out;
+}
+
+struct Res {
+    rc: int;
+    out: str;
+    err: str;
+}
+
+fn run_mc(scratch: str, tag: str,
+          spec: str) -> Res {
+    let spec_path: str = scratch + "/" + tag + ".json";
+    let _w: bool = write_file(spec_path, spec);
+    let out_path: str = scratch + "/" + tag + ".out";
+    let err_path: str = scratch + "/" + tag + ".err";
+    let rc: int = run_command(
+        "python3 forge.py --python modelcheck "
+        + spec_path + " > " + out_path
+        + " 2> " + err_path);
+    return Res {
+        rc: rc,
+        out: read_file(out_path),
+        err: read_file(err_path)
+    };
+}
+
+fn check(name: str, cond: bool, detail: str) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name + ": " + detail);
+    return 1;
+}
+
+fn expect(scratch: str, tag: str, spec: str,
+          want_rc: int, want_out: str,
+          want_err: str) -> int {
+    let r: Res = run_mc(scratch, tag, spec);
+    return check(tag,
+        r.rc == want_rc && r.out == want_out
+            && r.err == want_err,
+        "rc=" + itoa(r.rc) + " out=" + r.out
+            + " err=" + r.err);
+}
+
+fn test_modelcheck_qasida_v1() -> bool {
+    let scratch: str = "/tmp/qasida_modelcheck_test_"
+        + itoa(clock_micros());
+    let _mk: int = run_command("mkdir -p " + scratch);
+    let mut fails: int = 0;
+
+    fails = fails + expect(scratch, "bad",
+        "{\"vars\": {\"inner\": false, \"outer\": false}, "
+        + "\"actions\": [{\"name\": \"open_inner\", "
+        + "\"guard\": \"not inner\", \"set\": "
+        + "{\"inner\": true}}, {\"name\": "
+        + "\"open_outer\", \"guard\": \"not outer\", "
+        + "\"set\": {\"outer\": true}}], "
+        + "\"invariant\": \"not (inner and outer)\"}",
+        1,
+        "modelcheck: FAIL, invariant violated "
+        + "(4 states explored), shortest "
+        + "counterexample:\n"
+        + "  init: {\"inner\": false, "
+        + "\"outer\": false}\n"
+        + "  open_inner: {\"inner\": true, "
+        + "\"outer\": false}\n"
+        + "  open_outer: {\"inner\": true, "
+        + "\"outer\": true}\n",
+        "");
+
+    fails = fails + expect(scratch, "good",
+        "{\"vars\": {\"inner\": false, \"outer\": false}, "
+        + "\"actions\": [{\"name\": \"open_inner\", "
+        + "\"guard\": \"not inner and not outer\", "
+        + "\"set\": {\"inner\": true}}, {\"name\": "
+        + "\"close_inner\", \"guard\": \"inner\", "
+        + "\"set\": {\"inner\": false}}, {\"name\": "
+        + "\"open_outer\", \"guard\": "
+        + "\"not outer and not inner\", \"set\": "
+        + "{\"outer\": true}}, {\"name\": "
+        + "\"close_outer\", \"guard\": \"outer\", "
+        + "\"set\": {\"outer\": false}}], "
+        + "\"invariant\": \"not (inner and outer)\"}",
+        0,
+        "modelcheck: OK, invariant holds in all "
+        + "3 reachable states\n",
+        "");
+
+    fails = fails + expect(scratch, "initfail",
+        "{\"vars\": {\"x\": 1}, \"actions\": [], "
+        + "\"invariant\": \"x == 0\"}",
+        1,
+        "modelcheck: FAIL, invariant violated "
+        + "(1 states explored), shortest "
+        + "counterexample:\n  init: {\"x\": 1}\n",
+        "");
+
+    fails = fails + expect(scratch, "inconclusive",
+        "{\"vars\": {\"x\": 0}, \"actions\": "
+        + "[{\"name\": \"inc\", \"guard\": \"True\", "
+        + "\"set\": {\"x\": \"x + 1\"}}], "
+        + "\"invariant\": \"x >= 0\", "
+        + "\"max_states\": 5}",
+        1,
+        "modelcheck: INCONCLUSIVE, state limit 5 "
+        + "reached; inconclusive, not verified\n",
+        "");
+
+    fails = fails + expect(scratch, "arith",
+        "{\"vars\": {\"x\": 3, \"y\": 0}, \"actions\": "
+        + "[{\"name\": \"go\", \"set\": "
+        + "{\"y\": \"x * 2 + 1\"}}], "
+        + "\"invariant\": \"y != 7\"}",
+        1,
+        "modelcheck: FAIL, invariant violated "
+        + "(2 states explored), shortest "
+        + "counterexample:\n"
+        + "  init: {\"x\": 3, \"y\": 0}\n"
+        + "  go: {\"x\": 3, \"y\": 7}\n",
+        "");
+
+    fails = fails + expect(scratch, "floats",
+        "{\"vars\": {\"x\": 1.5}, \"actions\": "
+        + "[{\"name\": \"go\", \"set\": "
+        + "{\"x\": \"x + 1\"}}], "
+        + "\"invariant\": \"x < 2.5\"}",
+        1,
+        "modelcheck: FAIL, invariant violated "
+        + "(2 states explored), shortest "
+        + "counterexample:\n"
+        + "  init: {\"x\": 1.5}\n"
+        + "  go: {\"x\": 2.5}\n",
+        "");
+
+    fails = fails + expect(scratch, "expfloat",
+        "{\"vars\": {\"x\": 1e2}, \"invariant\": "
+        + "\"False\"}",
+        1,
+        "modelcheck: FAIL, invariant violated "
+        + "(1 states explored), shortest "
+        + "counterexample:\n  init: {\"x\": 100.0}\n",
+        "");
+
+    fails = fails + expect(scratch, "chained",
+        "{\"vars\": {\"x\": 2}, \"actions\": [], "
+        + "\"invariant\": \"1 < x < 3\"}",
+        0,
+        "modelcheck: OK, invariant holds in all "
+        + "1 reachable states\n",
+        "");
+
+    fails = fails + expect(scratch, "modneg",
+        "{\"vars\": {\"x\": -7}, \"actions\": "
+        + "[{\"name\": \"go\", \"set\": "
+        + "{\"x\": \"x % 3\"}}], "
+        + "\"invariant\": \"x != 2\"}",
+        1,
+        "modelcheck: FAIL, invariant violated "
+        + "(2 states explored), shortest "
+        + "counterexample:\n"
+        + "  init: {\"x\": -7}\n"
+        + "  go: {\"x\": 2}\n",
+        "");
+
+    fails = fails + expect(scratch, "orval",
+        "{\"vars\": {\"x\": 0, \"y\": 5}, \"actions\": "
+        + "[{\"name\": \"a\", \"set\": "
+        + "{\"x\": \"x or y\"}}], "
+        + "\"invariant\": \"x != 5\"}",
+        1,
+        "modelcheck: FAIL, invariant violated "
+        + "(2 states explored), shortest "
+        + "counterexample:\n"
+        + "  init: {\"x\": 0, \"y\": 5}\n"
+        + "  a: {\"x\": 5, \"y\": 5}\n",
+        "");
+
+    fails = fails + expect(scratch, "strvar",
+        "{\"vars\": {\"s\": \"hi\"}, \"actions\": "
+        + "[{\"name\": \"go\", \"set\": "
+        + "{\"s\": \"s + '!'\"}}], "
+        + "\"invariant\": \"s != 'hi!'\"}",
+        1,
+        "modelcheck: FAIL, invariant violated "
+        + "(2 states explored), shortest "
+        + "counterexample:\n"
+        + "  init: {\"s\": \"hi\"}\n"
+        + "  go: {\"s\": \"hi!\"}\n",
+        "");
+
+    fails = fails + expect(scratch, "dupkeys",
+        "{\"vars\": {\"x\": 1, \"x\": 2}, "
+        + "\"actions\": [], "
+        + "\"invariant\": \"x == 2\"}",
+        0,
+        "modelcheck: OK, invariant holds in all "
+        + "1 reachable states\n",
+        "");
+
+    fails = fails + expect(scratch, "escapes",
+        "{\"vars\": {\"s\": \"a\\nb\\t\\\"q\\\""
+        + "\\\\\\/\\b\\f\\r\"}, "
+        + "\"invariant\": \"False\"}",
+        1,
+        "modelcheck: FAIL, invariant violated "
+        + "(1 states explored), shortest "
+        + "counterexample:\n"
+        + "  init: {\"s\": \"a\\nb\\t\\\"q\\\""
+        + "\\\\/\\b\\f\\r\"}\n",
+        "");
+
+    fails = fails + expect(scratch, "unicodeescape",
+        "{\"vars\": {\"s\": \"\\u00e9\"}, "
+        + "\"invariant\": \"False\"}",
+        1,
+        "modelcheck: FAIL, invariant violated "
+        + "(1 states explored), shortest "
+        + "counterexample:\n"
+        + "  init: {\"s\": \"\\u00e9\"}\n",
+        "");
+
+    // Whitelist rejects: exact original messages, one
+    // stderr line, exit 1, nothing evaluated.
+    fails = fails + expect(scratch, "call",
+        "{\"vars\": {\"x\": 0}, \"actions\": [], "
+        + "\"invariant\": \"__import__('os')\"}",
+        1, "",
+        "qasida: modelcheck: disallowed expression "
+        + "element: Call in \"__import__('os')\"\n");
+
+    fails = fails + expect(scratch, "attr",
+        "{\"vars\": {\"x\": 0}, \"actions\": [], "
+        + "\"invariant\": \"x.real == 0\"}",
+        1, "",
+        "qasida: modelcheck: disallowed expression "
+        + "element: Attribute in 'x.real == 0'\n");
+
+    fails = fails + expect(scratch, "subscript",
+        "{\"vars\": {\"x\": 0}, \"actions\": [], "
+        + "\"invariant\": \"x[0] == 0\"}",
+        1, "",
+        "qasida: modelcheck: disallowed expression "
+        + "element: Subscript in 'x[0] == 0'\n");
+
+    fails = fails + expect(scratch, "div",
+        "{\"vars\": {\"x\": 4}, \"actions\": [], "
+        + "\"invariant\": \"x / 2 == 2\"}",
+        1, "",
+        "qasida: modelcheck: disallowed expression "
+        + "element: Div in 'x / 2 == 2'\n");
+
+    fails = fails + expect(scratch, "pow",
+        "{\"vars\": {\"x\": 4}, \"actions\": [], "
+        + "\"invariant\": \"x ** 2 == 16\"}",
+        1, "",
+        "qasida: modelcheck: disallowed expression "
+        + "element: Pow in 'x ** 2 == 16'\n");
+
+    fails = fails + expect(scratch, "ifexp",
+        "{\"vars\": {\"x\": 4}, \"actions\": [], "
+        + "\"invariant\": \"(1 if x else 2) == 1\"}",
+        1, "",
+        "qasida: modelcheck: disallowed expression "
+        + "element: IfExp in '(1 if x else 2) == 1'\n");
+
+    fails = fails + expect(scratch, "member",
+        "{\"vars\": {\"x\": 4}, \"actions\": [], "
+        + "\"invariant\": \"x in [4]\"}",
+        1, "",
+        "qasida: modelcheck: disallowed expression "
+        + "element: In in 'x in [4]'\n");
+
+    fails = fails + expect(scratch, "unknown",
+        "{\"vars\": {\"x\": 0}, \"actions\": [], "
+        + "\"invariant\": \"y > 0\"}",
+        1, "",
+        "qasida: modelcheck: unknown variable 'y' "
+        + "in 'y > 0'\n");
+
+    fails = fails + expect(scratch, "shortcircuit",
+        "{\"vars\": {\"x\": 0}, \"actions\": [], "
+        + "\"invariant\": \"False and y\"}",
+        1, "",
+        "qasida: modelcheck: unknown variable 'y' "
+        + "in 'False and y'\n");
+
+    fails = fails + expect(scratch, "syntax",
+        "{\"vars\": {\"x\": 4}, \"actions\": [], "
+        + "\"invariant\": \"x +\"}",
+        1, "",
+        "qasida: modelcheck: invalid syntax "
+        + "in 'x +'\n");
+
+    fails = fails + expect(scratch, "typeerr",
+        "{\"vars\": {\"x\": \"a\"}, \"actions\": [], "
+        + "\"invariant\": \"x - 1 > 0\"}",
+        1, "",
+        "qasida: modelcheck: unsupported operand "
+        + "type(s) for -: 'str' and 'int'\n");
+
+    fails = fails + expect(scratch, "modzero",
+        "{\"vars\": {\"x\": 4}, \"actions\": [], "
+        + "\"invariant\": \"x % 0 == 0\"}",
+        1, "",
+        "qasida: modelcheck: integer modulo "
+        + "by zero\n");
+
+    // Malformed JSON: the Python decoder's messages.
+    fails = fails + expect(scratch, "malformed",
+        "{\"vars\": }",
+        1, "",
+        "qasida: modelcheck: Expecting value: "
+        + "line 1 column 10 (char 9)\n");
+
+    fails = fails + expect(scratch, "trailing",
+        "{\"vars\": {\"x\": 0}, "
+        + "\"invariant\": \"True\"} extra",
+        1, "",
+        "qasida: modelcheck: Extra data: "
+        + "line 1 column 41 (char 40)\n");
+
+    fails = fails + expect(scratch, "emptyfile",
+        "",
+        1, "",
+        "qasida: modelcheck: Expecting value: "
+        + "line 1 column 1 (char 0)\n");
+
+    fails = fails + expect(scratch, "singlequote",
+        "{'vars':{}}",
+        1, "",
+        "qasida: modelcheck: Expecting property "
+        + "name enclosed in double quotes: "
+        + "line 1 column 2 (char 1)\n");
+
+    fails = fails + expect(scratch, "missingkeys",
+        "{\"vars\": {\"x\": 0}}",
+        1, "",
+        "qasida: modelcheck: 'invariant'\n");
+
+    let out_m: str = scratch + "/missing.out";
+    let err_m: str = scratch + "/missing.err";
+    let rc_m: int = run_command(
+        "python3 forge.py --python modelcheck "
+        + scratch + "/nope.json > " + out_m
+        + " 2> " + err_m);
+    fails = fails + check("missing file exact",
+        rc_m == 1 && read_file(out_m) == ""
+            && read_file(err_m)
+                == "qasida: error: file not found: "
+                    + scratch + "/nope.json\n",
+        read_file(out_m) + read_file(err_m));
+
+    let out_d: str = scratch + "/dir.out";
+    let err_d: str = scratch + "/dir.err";
+    let rc_d: int = run_command(
+        "python3 forge.py --python modelcheck "
+        + scratch + " > " + out_d + " 2> " + err_d);
+    fails = fails + check("directory exact",
+        rc_d == 1 && read_file(out_d) == ""
+            && read_file(err_d)
+                == "qasida: error: [Errno 21] Is a "
+                    + "directory: '" + scratch + "'\n",
+        read_file(out_d) + read_file(err_d));
+
+    // Dispatch route (no --python): modelcheck is a
+    // deferred command routed to the thin handler.
+    let spec_ok: str = scratch + "/dispatch.json";
+    let _wok: bool = write_file(spec_ok,
+        "{\"vars\": {\"x\": 0}, "
+        + "\"invariant\": \"True\"}");
+    let out_r: str = scratch + "/dispatch.out";
+    let err_r: str = scratch + "/dispatch.err";
+    let rc_r: int = run_command(
+        "python3 forge.py modelcheck " + spec_ok
+        + " > " + out_r + " 2> " + err_r);
+    fails = fails + check("dispatch route holds",
+        rc_r == 0 && read_file(err_r) == ""
+            && read_file(out_r)
+                == "modelcheck: OK, invariant holds "
+                    + "in all 1 reachable states\n",
+        read_file(out_r) + read_file(err_r));
+
+    fails = fails + check("python module deleted",
+        !file_exists("forge_lang/modelcheck.py"),
+        "forge_lang/modelcheck.py still exists");
+    fails = fails + check(
+        "qasida implementation present",
+        file_exists(
+            "forge_lang/tools_qasida/modelcheck.fg"),
+        "forge_lang/tools_qasida/modelcheck.fg "
+        + "missing");
+
+    let _rm: int = run_command("rm -rf " + scratch);
+    if fails == 0 {
+        println("test_modelcheck_qasida_v1: "
+            + "all passed");
+        return true;
+    }
+    println("test_modelcheck_qasida_v1: "
+        + "failures above");
+    return false;
+}
+
+fn main() -> int {
+    if test_modelcheck_qasida_v1() { return 0; }
+    return 1;
+}
