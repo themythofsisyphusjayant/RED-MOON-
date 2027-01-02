@@ -1,0 +1,9 @@
+import "tempconv.fg";
+
+fn main() {
+    println(tempconv_c_to_f_milli(0));
+    println(tempconv_c_to_f_milli(100000));
+    println(tempconv_f_to_c_milli(212000));
+    println(tempconv_c_to_k_milli(0));
+    println(tempconv_k_to_c_milli(273150));
+}

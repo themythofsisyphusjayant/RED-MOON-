@@ -1,0 +1,9 @@
+import "duration.fg";
+
+fn main() {
+    println(duration_parse_seconds("1h30m"));
+    println(duration_format(90061));
+    println(duration_valid("30m1h"));
+    println(duration_parse_seconds("2d"));
+    println(duration_format(0));
+}

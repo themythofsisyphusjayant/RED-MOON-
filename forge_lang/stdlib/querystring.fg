@@ -1,0 +1,120 @@
+fn querystring_key_char(c: str) -> bool {
+    let alpha: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-";
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if alpha[j] == c {
+            return true;
+        }
+        j = j + 1;
+    }
+    return false;
+}
+
+fn querystring_part_count(q: str) -> int {
+    if len(q) == 0 {
+        return 0;
+    }
+    let mut count: int = 1;
+    let mut i: int = 0;
+    while i < len(q) {
+        if substr(q, i, 1) == "&" {
+            count = count + 1;
+        }
+        i = i + 1;
+    }
+    return count;
+}
+
+fn querystring_part(q: str, index: int) -> str {
+    let mut seen: int = 0;
+    let mut start: int = 0;
+    let mut i: int = 0;
+    while i <= len(q) {
+        if i == len(q) || substr(q, i, 1) == "&" {
+            if seen == index {
+                return substr(q, start, i - start);
+            }
+            seen = seen + 1;
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn querystring_part_valid(part: str) -> bool {
+    let mut equals: int = 0;
+    let mut eq_at: int = -1;
+    let mut i: int = 0;
+    while i < len(part) {
+        let c: str = substr(part, i, 1);
+        if c == "=" {
+            equals = equals + 1;
+            eq_at = i;
+        }
+        if c == " " {
+            return false;
+        }
+        i = i + 1;
+    }
+    if equals != 1 || eq_at == 0 {
+        return false;
+    }
+    let mut k: int = 0;
+    while k < eq_at {
+        if !querystring_key_char(substr(part, k, 1)) {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+fn querystring_valid(q: str) -> bool {
+    let mut i: int = 0;
+    while i < querystring_part_count(q) {
+        if !querystring_part_valid(querystring_part(q, i)) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn querystring_count(q: str) -> int {
+    if !querystring_valid(q) {
+        fail("querystring_count: invalid query string");
+    }
+    return querystring_part_count(q);
+}
+
+fn querystring_has(q: str, key: str) -> bool {
+    if !querystring_valid(q) {
+        fail("querystring_has: invalid query string");
+    }
+    let mut i: int = 0;
+    while i < querystring_part_count(q) {
+        let part: str = querystring_part(q, i);
+        if substr(part, 0, len(key) + 1) == key + "=" {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn querystring_get(q: str, key: str) -> str {
+    if !querystring_valid(q) {
+        fail("querystring_get: invalid query string");
+    }
+    let mut i: int = 0;
+    while i < querystring_part_count(q) {
+        let part: str = querystring_part(q, i);
+        if substr(part, 0, len(key) + 1) == key + "=" {
+            return substr(part, len(key) + 1, len(part) - len(key) - 1);
+        }
+        i = i + 1;
+    }
+    fail("querystring_get: key not found");
+    return "";
+}

@@ -1,0 +1,125 @@
+fn arxiv_digit(c: str) -> int {
+    let alpha: str = "0123456789";
+    let mut j: int = 0;
+    while j < 10 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn arxiv_strip_prefix(s: str, prefix: str) -> str {
+    if len(s) >= len(prefix) && substr(s, 0, len(prefix)) == prefix {
+        return substr(s, len(prefix), len(s) - len(prefix));
+    }
+    return s;
+}
+
+fn arxiv_normalize(s: str) -> str {
+    let mut out: str = s;
+    out = arxiv_strip_prefix(out, "https://arxiv.org/abs/");
+    out = arxiv_strip_prefix(out, "arXiv:");
+    out = arxiv_strip_prefix(out, "arxiv:");
+    return out;
+}
+
+fn arxiv_parse_int(s: str) -> int {
+    let mut value: int = 0;
+    let mut i: int = 0;
+    while i < len(s) {
+        value = value * 10 + arxiv_digit(substr(s, i, 1));
+        i = i + 1;
+    }
+    return value;
+}
+
+fn arxiv_v_at(n: str) -> int {
+    let mut i: int = 5;
+    while i < len(n) {
+        if substr(n, i, 1) == "v" {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn arxiv_valid(s: str) -> bool {
+    let n: str = arxiv_normalize(s);
+    if len(n) < 9 || substr(n, 4, 1) != "." {
+        return false;
+    }
+    let v_at: int = arxiv_v_at(n);
+    let mut id_len: int = len(n);
+    if v_at >= 0 {
+        id_len = v_at;
+        if v_at == len(n) - 1 || substr(n, v_at + 1, 1) == "0" {
+            return false;
+        }
+        let mut k: int = v_at + 1;
+        while k < len(n) {
+            if arxiv_digit(substr(n, k, 1)) < 0 {
+                return false;
+            }
+            k = k + 1;
+        }
+    }
+    if id_len != 9 && id_len != 10 {
+        return false;
+    }
+    let mut i: int = 0;
+    while i < id_len {
+        if i != 4 && arxiv_digit(substr(n, i, 1)) < 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    let yy: int = arxiv_parse_int(substr(n, 0, 2));
+    let mm: int = arxiv_parse_int(substr(n, 2, 2));
+    let seq: int = arxiv_parse_int(substr(n, 5, id_len - 5));
+    if mm < 1 || mm > 12 || seq < 1 || yy < 7 {
+        return false;
+    }
+    if yy == 7 && mm < 4 {
+        return false;
+    }
+    return true;
+}
+
+fn arxiv_checked(s: str) -> str {
+    if !arxiv_valid(s) {
+        fail("arxiv: not a valid arXiv identifier");
+    }
+    return arxiv_normalize(s);
+}
+
+fn arxiv_year(s: str) -> int {
+    let n: str = arxiv_checked(s);
+    return 2000 + arxiv_parse_int(substr(n, 0, 2));
+}
+
+fn arxiv_month(s: str) -> int {
+    let n: str = arxiv_checked(s);
+    return arxiv_parse_int(substr(n, 2, 2));
+}
+
+fn arxiv_sequence(s: str) -> int {
+    let n: str = arxiv_checked(s);
+    let v_at: int = arxiv_v_at(n);
+    let mut id_len: int = len(n);
+    if v_at >= 0 {
+        id_len = v_at;
+    }
+    return arxiv_parse_int(substr(n, 5, id_len - 5));
+}
+
+fn arxiv_version(s: str) -> int {
+    let n: str = arxiv_checked(s);
+    let v_at: int = arxiv_v_at(n);
+    if v_at < 0 {
+        return 0;
+    }
+    return arxiv_parse_int(substr(n, v_at + 1, len(n) - v_at - 1));
+}

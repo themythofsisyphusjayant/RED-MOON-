@@ -1,0 +1,109 @@
+fn percent_printable() -> str {
+    return " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+}
+
+fn percent_code(c: str) -> int {
+    let table: str = percent_printable();
+    let mut j: int = 0;
+    while j < len(table) {
+        if table[j] == c {
+            return j + 32;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn percent_unreserved(c: str) -> bool {
+    let alpha: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
+    let mut j: int = 0;
+    while j < len(alpha) {
+        if alpha[j] == c {
+            return true;
+        }
+        j = j + 1;
+    }
+    return false;
+}
+
+fn percent_hex_value(c: str) -> int {
+    let upper: str = "0123456789ABCDEF";
+    let lower: str = "0123456789abcdef";
+    let mut j: int = 0;
+    while j < 16 {
+        if upper[j] == c || lower[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn percent_encode(s: str) -> str {
+    let hex: str = "0123456789ABCDEF";
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let code: int = percent_code(c);
+        if code < 0 {
+            fail("percent_encode: only printable ASCII is supported");
+        }
+        if percent_unreserved(c) {
+            out = out + c;
+        } else {
+            out = out + "%" + hex[code / 16] + hex[code % 16];
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn percent_valid(s: str) -> bool {
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "%" {
+            if i + 2 >= len(s) {
+                return false;
+            }
+            let hi: int = percent_hex_value(substr(s, i + 1, 1));
+            let lo: int = percent_hex_value(substr(s, i + 2, 1));
+            if hi < 0 || lo < 0 {
+                return false;
+            }
+            let code: int = hi * 16 + lo;
+            if code < 32 || code > 126 {
+                return false;
+            }
+            i = i + 3;
+        } else {
+            if percent_code(c) < 0 {
+                return false;
+            }
+            i = i + 1;
+        }
+    }
+    return true;
+}
+
+fn percent_decode(s: str) -> str {
+    if !percent_valid(s) {
+        fail("percent_decode: invalid percent encoding");
+    }
+    let table: str = percent_printable();
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "%" {
+            let code: int = percent_hex_value(substr(s, i + 1, 1)) * 16 + percent_hex_value(substr(s, i + 2, 1));
+            out = out + table[code - 32];
+            i = i + 3;
+        } else {
+            out = out + c;
+            i = i + 1;
+        }
+    }
+    return out;
+}

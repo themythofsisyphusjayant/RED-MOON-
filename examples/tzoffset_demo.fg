@@ -1,0 +1,9 @@
+import "tzoffset.fg";
+
+fn main() {
+    println(tzoffset_minutes("+05:30"));
+    println(tzoffset_minutes("Z"));
+    println(tzoffset_format(0 - 300));
+    println(tzoffset_valid("+14:00"));
+    println(tzoffset_valid("+14:01"));
+}

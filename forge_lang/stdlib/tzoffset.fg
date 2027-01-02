@@ -1,0 +1,77 @@
+fn tzoffset_digit(c: str) -> int {
+    let alpha: str = "0123456789";
+    let mut j: int = 0;
+    while j < 10 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn tzoffset_scan(s: str) -> int {
+    if s == "Z" {
+        return 0;
+    }
+    if len(s) != 6 {
+        return 9999;
+    }
+    let sign: str = substr(s, 0, 1);
+    if sign != "+" && sign != "-" {
+        return 9999;
+    }
+    if substr(s, 3, 1) != ":" {
+        return 9999;
+    }
+    let h1: int = tzoffset_digit(substr(s, 1, 1));
+    let h2: int = tzoffset_digit(substr(s, 2, 1));
+    let m1: int = tzoffset_digit(substr(s, 4, 1));
+    let m2: int = tzoffset_digit(substr(s, 5, 1));
+    if h1 < 0 || h2 < 0 || m1 < 0 || m2 < 0 {
+        return 9999;
+    }
+    let hours: int = h1 * 10 + h2;
+    let minutes: int = m1 * 10 + m2;
+    if minutes > 59 {
+        return 9999;
+    }
+    let mut total: int = hours * 60 + minutes;
+    if sign == "-" {
+        total = 0 - total;
+    }
+    if total < -720 || total > 840 {
+        return 9999;
+    }
+    return total;
+}
+
+fn tzoffset_valid(s: str) -> bool {
+    return tzoffset_scan(s) != 9999;
+}
+
+fn tzoffset_minutes(s: str) -> int {
+    let total: int = tzoffset_scan(s);
+    if total == 9999 {
+        fail("tzoffset_minutes: invalid UTC offset");
+    }
+    return total;
+}
+
+fn tzoffset_pad2(n: int) -> str {
+    let alpha: str = "0123456789";
+    return alpha[n / 10] + alpha[n % 10];
+}
+
+fn tzoffset_format(minutes: int) -> str {
+    if minutes < -720 || minutes > 840 {
+        fail("tzoffset_format: offset out of range -720..840");
+    }
+    let mut sign: str = "+";
+    let mut rest: int = minutes;
+    if minutes < 0 {
+        sign = "-";
+        rest = 0 - minutes;
+    }
+    return sign + tzoffset_pad2(rest / 60) + ":" + tzoffset_pad2(rest % 60);
+}

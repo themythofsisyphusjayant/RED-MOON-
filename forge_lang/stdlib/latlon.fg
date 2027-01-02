@@ -1,0 +1,114 @@
+fn latlon_digit(c: str) -> int {
+    let alpha: str = "0123456789";
+    let mut j: int = 0;
+    while j < 10 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn latlon_valid_lat_micro(v: int) -> bool {
+    return v >= -90000000 && v <= 90000000;
+}
+
+fn latlon_valid_lon_micro(v: int) -> bool {
+    return v >= -180000000 && v <= 180000000;
+}
+
+fn latlon_int_to_str(n: int) -> str {
+    let alpha: str = "0123456789";
+    if n == 0 {
+        return "0";
+    }
+    let mut out: str = "";
+    let mut rest: int = n;
+    while rest > 0 {
+        out = alpha[rest % 10] + out;
+        rest = rest / 10;
+    }
+    return out;
+}
+
+fn latlon_pad6(n: int) -> str {
+    let alpha: str = "0123456789";
+    let mut out: str = "";
+    let mut div: int = 100000;
+    while div > 0 {
+        out = out + alpha[n / div % 10];
+        div = div / 10;
+    }
+    return out;
+}
+
+fn latlon_format(v: int, positive: str, negative: str) -> str {
+    let mut hemi: str = positive;
+    let mut rest: int = v;
+    if v < 0 {
+        hemi = negative;
+        rest = 0 - v;
+    }
+    return latlon_int_to_str(rest / 1000000) + "." + latlon_pad6(rest % 1000000) + " " + hemi;
+}
+
+fn latlon_format_lat(v: int) -> str {
+    if !latlon_valid_lat_micro(v) {
+        fail("latlon_format_lat: latitude out of range");
+    }
+    return latlon_format(v, "N", "S");
+}
+
+fn latlon_format_lon(v: int) -> str {
+    if !latlon_valid_lon_micro(v) {
+        fail("latlon_format_lon: longitude out of range");
+    }
+    return latlon_format(v, "E", "W");
+}
+
+fn latlon_parse_micro(s: str) -> int {
+    let mut i: int = 0;
+    let mut sign: int = 1;
+    if len(s) > 0 && substr(s, 0, 1) == "-" {
+        sign = -1;
+        i = 1;
+    }
+    let mut whole: int = 0;
+    let mut digits: int = 0;
+    while i < len(s) && latlon_digit(substr(s, i, 1)) >= 0 {
+        whole = whole * 10 + latlon_digit(substr(s, i, 1));
+        digits = digits + 1;
+        i = i + 1;
+    }
+    if digits == 0 {
+        fail("latlon_parse_micro: missing integer part");
+    }
+    let mut frac: int = 0;
+    if i < len(s) {
+        if substr(s, i, 1) != "." {
+            fail("latlon_parse_micro: invalid character");
+        }
+        i = i + 1;
+        let mut frac_digits: int = 0;
+        while i < len(s) && latlon_digit(substr(s, i, 1)) >= 0 {
+            if frac_digits >= 6 {
+                fail("latlon_parse_micro: more than 6 decimal places");
+            }
+            frac = frac * 10 + latlon_digit(substr(s, i, 1));
+            frac_digits = frac_digits + 1;
+            i = i + 1;
+        }
+        if frac_digits == 0 || i != len(s) {
+            fail("latlon_parse_micro: invalid fraction");
+        }
+        let mut scale: int = 1;
+        let mut k: int = frac_digits;
+        while k < 6 {
+            scale = scale * 10;
+            k = k + 1;
+        }
+        frac = frac * scale;
+    }
+    return sign * (whole * 1000000 + frac);
+}

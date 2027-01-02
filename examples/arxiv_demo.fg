@@ -1,0 +1,10 @@
+import "arxiv.fg";
+
+fn main() {
+    println(arxiv_valid("1706.03762"));
+    println(arxiv_year("1706.03762"));
+    println(arxiv_month("1706.03762"));
+    println(arxiv_sequence("1706.03762"));
+    println(arxiv_version("1706.03762v5"));
+    println(arxiv_valid("1713.03762"));
+}

@@ -1,0 +1,93 @@
+fn htmlescape_escape(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "&" {
+            out = out + "&amp;";
+        } else if c == "<" {
+            out = out + "&lt;";
+        } else if c == ">" {
+            out = out + "&gt;";
+        } else if c == "\"" {
+            out = out + "&quot;";
+        } else if c == "'" {
+            out = out + "&#39;";
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn htmlescape_entity_len(s: str, at: int) -> int {
+    if len(s) - at >= 5 && substr(s, at, 5) == "&amp;" {
+        return 5;
+    }
+    if len(s) - at >= 4 && substr(s, at, 4) == "&lt;" {
+        return 4;
+    }
+    if len(s) - at >= 4 && substr(s, at, 4) == "&gt;" {
+        return 4;
+    }
+    if len(s) - at >= 6 && substr(s, at, 6) == "&quot;" {
+        return 6;
+    }
+    if len(s) - at >= 5 && substr(s, at, 5) == "&#39;" {
+        return 5;
+    }
+    return 0;
+}
+
+fn htmlescape_entity_char(s: str, at: int) -> str {
+    let entity: str = substr(s, at, htmlescape_entity_len(s, at));
+    if entity == "&amp;" {
+        return "&";
+    }
+    if entity == "&lt;" {
+        return "<";
+    }
+    if entity == "&gt;" {
+        return ">";
+    }
+    if entity == "&quot;" {
+        return "\"";
+    }
+    return "'";
+}
+
+fn htmlescape_unescape(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "&" {
+            let size: int = htmlescape_entity_len(s, i);
+            if size == 0 {
+                fail("htmlescape_unescape: unknown or bare entity");
+            }
+            out = out + htmlescape_entity_char(s, i);
+            i = i + size;
+        } else {
+            out = out + c;
+            i = i + 1;
+        }
+    }
+    return out;
+}
+
+fn htmlescape_is_escaped(s: str) -> bool {
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        if c == "<" || c == ">" || c == "\"" || c == "'" {
+            return false;
+        }
+        if c == "&" && htmlescape_entity_len(s, i) == 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}

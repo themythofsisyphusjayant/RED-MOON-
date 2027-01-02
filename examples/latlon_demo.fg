@@ -1,0 +1,9 @@
+import "latlon.fg";
+
+fn main() {
+    println(latlon_format_lat(40712800));
+    println(latlon_format_lon(0 - 74006000));
+    println(latlon_parse_micro("40.7128"));
+    println(latlon_valid_lat_micro(90000000));
+    println(latlon_valid_lon_micro(180000001));
+}

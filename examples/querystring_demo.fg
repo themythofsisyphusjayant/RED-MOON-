@@ -1,0 +1,9 @@
+import "querystring.fg";
+
+fn main() {
+    println(querystring_get("a=1&b=hello%20world&c=", "b"));
+    println(querystring_count("a=1&b=hello%20world&c="));
+    println(querystring_has("a=1&c=", "c"));
+    println(querystring_valid("a=1&&b=2"));
+    println(querystring_get("a=1&b=2", "a"));
+}

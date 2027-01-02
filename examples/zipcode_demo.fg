@@ -1,0 +1,9 @@
+import "zipcode.fg";
+
+fn main() {
+    println(zipcode_valid("10001"));
+    println(zipcode_valid("10001-1234"));
+    println(zipcode_base("90210-1234"));
+    println(zipcode_plus4("90210-1234"));
+    println(zipcode_valid("1000"));
+}

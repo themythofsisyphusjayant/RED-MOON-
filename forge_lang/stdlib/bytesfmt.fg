@@ -1,0 +1,106 @@
+fn bytesfmt_digit(c: str) -> int {
+    let alpha: str = "0123456789";
+    let mut j: int = 0;
+    while j < 10 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn bytesfmt_int_to_str(n: int) -> str {
+    let alpha: str = "0123456789";
+    if n == 0 {
+        return "0";
+    }
+    let mut out: str = "";
+    let mut rest: int = n;
+    while rest > 0 {
+        out = alpha[rest % 10] + out;
+        rest = rest / 10;
+    }
+    return out;
+}
+
+fn bytesfmt_scaled(n: int, div: int, unit: str) -> str {
+    let whole: int = n / div;
+    let tenth: int = n % div * 10 / div;
+    return bytesfmt_int_to_str(whole) + "." + bytesfmt_int_to_str(tenth) + " " + unit;
+}
+
+fn bytesfmt_format(n: int) -> str {
+    if n < 0 {
+        fail("bytesfmt_format: bytes must be non-negative");
+    }
+    if n < 1024 {
+        return bytesfmt_int_to_str(n) + " B";
+    }
+    if n >= 1099511627776 {
+        return bytesfmt_scaled(n, 1099511627776, "TiB");
+    }
+    if n >= 1073741824 {
+        return bytesfmt_scaled(n, 1073741824, "GiB");
+    }
+    if n >= 1048576 {
+        return bytesfmt_scaled(n, 1048576, "MiB");
+    }
+    return bytesfmt_scaled(n, 1024, "KiB");
+}
+
+fn bytesfmt_scan(s: str) -> int {
+    let mut space_at: int = -1;
+    let mut i: int = 0;
+    while i < len(s) {
+        if substr(s, i, 1) == " " {
+            if space_at >= 0 {
+                return -1;
+            }
+            space_at = i;
+        }
+        i = i + 1;
+    }
+    if space_at <= 0 || space_at == len(s) - 1 {
+        return -1;
+    }
+    let mut value: int = 0;
+    let mut k: int = 0;
+    while k < space_at {
+        let d: int = bytesfmt_digit(substr(s, k, 1));
+        if d < 0 {
+            return -1;
+        }
+        value = value * 10 + d;
+        k = k + 1;
+    }
+    let unit: str = substr(s, space_at + 1, len(s) - space_at - 1);
+    if unit == "B" {
+        return value;
+    }
+    if unit == "KiB" {
+        return value * 1024;
+    }
+    if unit == "MiB" {
+        return value * 1048576;
+    }
+    if unit == "GiB" {
+        return value * 1073741824;
+    }
+    if unit == "TiB" {
+        return value * 1099511627776;
+    }
+    return -1;
+}
+
+fn bytesfmt_valid(s: str) -> bool {
+    return bytesfmt_scan(s) >= 0;
+}
+
+fn bytesfmt_parse(s: str) -> int {
+    let value: int = bytesfmt_scan(s);
+    if value < 0 {
+        fail("bytesfmt_parse: invalid byte size");
+    }
+    return value;
+}

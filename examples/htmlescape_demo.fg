@@ -1,0 +1,9 @@
+import "htmlescape.fg";
+
+fn main() {
+    println(htmlescape_escape("<a & b>"));
+    println(htmlescape_unescape("&lt;a &amp; b&gt;"));
+    println(htmlescape_escape("\"x\""));
+    println(htmlescape_is_escaped("&lt;a&gt;"));
+    println(htmlescape_is_escaped("<a>"));
+}

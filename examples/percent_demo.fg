@@ -1,0 +1,9 @@
+import "percent.fg";
+
+fn main() {
+    println(percent_encode("a b&c"));
+    println(percent_decode("a%20b%26c"));
+    println(percent_encode("~ok-1.txt"));
+    println(percent_valid("100%zz"));
+    println(percent_decode("%41%7e"));
+}

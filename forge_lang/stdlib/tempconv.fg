@@ -1,0 +1,31 @@
+fn tempconv_valid_celsius_milli(c: int) -> bool {
+    return c >= -273150;
+}
+
+fn tempconv_c_to_f_milli(c: int) -> int {
+    if !tempconv_valid_celsius_milli(c) {
+        fail("tempconv_c_to_f_milli: below absolute zero");
+    }
+    return c * 9 / 5 + 32000;
+}
+
+fn tempconv_f_to_c_milli(f: int) -> int {
+    if f < -459670 {
+        fail("tempconv_f_to_c_milli: below absolute zero");
+    }
+    return (f - 32000) * 5 / 9;
+}
+
+fn tempconv_c_to_k_milli(c: int) -> int {
+    if !tempconv_valid_celsius_milli(c) {
+        fail("tempconv_c_to_k_milli: below absolute zero");
+    }
+    return c + 273150;
+}
+
+fn tempconv_k_to_c_milli(k: int) -> int {
+    if k < 0 {
+        fail("tempconv_k_to_c_milli: kelvin must be non-negative");
+    }
+    return k - 273150;
+}

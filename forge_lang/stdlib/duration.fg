@@ -1,0 +1,111 @@
+fn duration_digit(c: str) -> int {
+    let alpha: str = "0123456789";
+    let mut j: int = 0;
+    while j < 10 {
+        if alpha[j] == c {
+            return j;
+        }
+        j = j + 1;
+    }
+    return -1;
+}
+
+fn duration_scan(s: str) -> int {
+    if len(s) == 0 {
+        return -1;
+    }
+    let mut total: int = 0;
+    let mut prev_rank: int = -1;
+    let mut i: int = 0;
+    while i < len(s) {
+        let mut value: int = 0;
+        let mut digits: int = 0;
+        while i < len(s) && duration_digit(substr(s, i, 1)) >= 0 {
+            value = value * 10 + duration_digit(substr(s, i, 1));
+            digits = digits + 1;
+            i = i + 1;
+        }
+        if digits == 0 || i >= len(s) {
+            return -1;
+        }
+        let unit: str = substr(s, i, 1);
+        let mut rank: int = -1;
+        let mut mult: int = 0;
+        if unit == "d" {
+            rank = 0;
+            mult = 86400;
+        }
+        if unit == "h" {
+            rank = 1;
+            mult = 3600;
+        }
+        if unit == "m" {
+            rank = 2;
+            mult = 60;
+        }
+        if unit == "s" {
+            rank = 3;
+            mult = 1;
+        }
+        if rank < 0 || rank <= prev_rank {
+            return -1;
+        }
+        prev_rank = rank;
+        total = total + value * mult;
+        i = i + 1;
+    }
+    return total;
+}
+
+fn duration_valid(s: str) -> bool {
+    return duration_scan(s) >= 0;
+}
+
+fn duration_parse_seconds(s: str) -> int {
+    let total: int = duration_scan(s);
+    if total < 0 {
+        fail("duration_parse_seconds: invalid duration");
+    }
+    return total;
+}
+
+fn duration_int_to_str(n: int) -> str {
+    let alpha: str = "0123456789";
+    if n == 0 {
+        return "0";
+    }
+    let mut out: str = "";
+    let mut rest: int = n;
+    while rest > 0 {
+        out = alpha[rest % 10] + out;
+        rest = rest / 10;
+    }
+    return out;
+}
+
+fn duration_format(seconds: int) -> str {
+    if seconds < 0 {
+        fail("duration_format: seconds must be non-negative");
+    }
+    if seconds == 0 {
+        return "0s";
+    }
+    let mut rest: int = seconds;
+    let mut out: str = "";
+    if rest / 86400 > 0 {
+        out = out + duration_int_to_str(rest / 86400) + "d";
+        rest = rest % 86400;
+    }
+    if rest / 3600 > 0 {
+        out = out + duration_int_to_str(rest / 3600) + "h";
+        rest = rest % 3600;
+    }
+    if rest / 60 > 0 {
+        out = out + duration_int_to_str(rest / 60) + "m";
+        rest = rest % 60;
+    }
+    if rest > 0 {
+        out = out + duration_int_to_str(rest) + "s";
+    }
+    return out;
+}

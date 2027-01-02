@@ -1,0 +1,9 @@
+import "bytesfmt.fg";
+
+fn main() {
+    println(bytesfmt_format(512));
+    println(bytesfmt_format(1536));
+    println(bytesfmt_parse("2 KiB"));
+    println(bytesfmt_format(1048576));
+    println(bytesfmt_valid("2 KB"));
+}
