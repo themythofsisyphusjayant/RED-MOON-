@@ -247,41 +247,41 @@ fn test_wit_component_decode_errors_v1() -> bool {
     return fails == 0;
 }
 
-fn test_wit_component_paths_v1() -> bool {
+fn test_wit_component_paths_v1() -> int {
     let scratch: str = "/tmp/qasida_witcomp_paths_" + itoa(clock_micros());
     let _mk: int = run_command("mkdir -p " + scratch);
     let mut fails: int = 0;
     let demo_wit: str = scratch + "/demo.wit";
     let _w1: bool = write_file(demo_wit, "world w { export f: func(); }");
     let rm1: Res = run_cli(scratch, "missing", "wit-component encode " + scratch + "/nope.wit -o " + scratch + "/nope.wasm");
-    fails = fails + check("missing input", rm1.rc == 1 && rm1.out == "" && rm1.err == "qasida: error: file not " + "found: " + scratch + "/nope.wit\n", rm1.out + rm1.err);
+    fails = fails + 1 * check("missing input", rm1.rc == 1 && rm1.out == "" && rm1.err == "qasida: error: file not " + "found: " + scratch + "/nope.wit\n", rm1.out + rm1.err);
     let rm2: Res = run_cli(scratch, "dirin", "wit-component decode " + scratch);
-    fails = fails + check("directory input", rm2.rc == 1 && rm2.out == "" && rm2.err == "qasida: error: [Errno 21] " + "Is a directory: '" + scratch + "'\n", rm2.out + rm2.err);
+    fails = fails + 2 * check("directory input", rm2.rc == 1 && rm2.out == "" && rm2.err == "qasida: error: [Errno 21] " + "Is a directory: '" + scratch + "'\n", rm2.out + rm2.err);
     let rm3: Res = run_cli(scratch, "dirout", "wit-component encode " + demo_wit + " -o " + scratch);
-    fails = fails + check("directory output", rm3.rc == 1 && rm3.out == "" && rm3.err == "qasida: error: [Errno 21] " + "Is a directory: '" + scratch + "'\n", rm3.out + rm3.err);
+    fails = fails + 4 * check("directory output", rm3.rc == 1 && rm3.out == "" && rm3.err == "qasida: error: [Errno 21] " + "Is a directory: '" + scratch + "'\n", rm3.out + rm3.err);
     let bad_utf: str = scratch + "/badutf.wit";
     let _wb: bool = write_bytes(bad_utf, [119, 255, 10]);
     let rm4: Res = run_cli(scratch, "badutf", "wit-component encode " + bad_utf + " -o " + scratch + "/badutf.wasm");
-    fails = fails + check("non-utf8 input", rm4.rc == 1 && rm4.out == "" && rm4.err == "qasida: error: invalid " + "UTF-8 in " + bad_utf + "\n", rm4.out + rm4.err);
+    fails = fails + 8 * check("non-utf8 input", rm4.rc == 1 && rm4.out == "" && rm4.err == "qasida: error: invalid " + "UTF-8 in " + bad_utf + "\n", rm4.out + rm4.err);
     let rm5: Res = run_cli(scratch, "nowrite", "wit-component encode " + demo_wit + " -o " + scratch + "/no-dir/out.wasm");
-    fails = fails + check("unwritable output", rm5.rc == 1 && rm5.out == "" && rm5.err == "qasida: error: cannot " + "write " + scratch + "/no-dir/out.wasm\n", rm5.out + rm5.err);
+    fails = fails + 16 * check("unwritable output", rm5.rc == 1 && rm5.out == "" && rm5.err == "qasida: error: cannot " + "write " + scratch + "/no-dir/out.wasm\n", rm5.out + rm5.err);
     let ru1: Res = run_cli(scratch, "usage1", "wit-component");
-    fails = fails + check("usage missing args", ru1.rc == 2 && ru1.out == "" && ru1.err == "usage: qasida wit-component" + " [-h] [-o OUTPUT] {encode,decode}" + " file\nqasida wit-component: error:" + " the following arguments are" + " required: action, file\n", ru1.out + ru1.err);
+    fails = fails + 32 * check("usage missing args", ru1.rc == 2 && ru1.out == "" && ru1.err == "usage: qasida wit-component" + " [-h] [-o OUTPUT] {encode,decode}" + " file\nqasida wit-component: error:" + " the following arguments are" + " required: action, file\n", ru1.out + ru1.err);
     let ru2: Res = run_cli(scratch, "usage2", "wit-component bogus x");
-    fails = fails + check("usage bad action", ru2.rc == 2 && ru2.out == "" && ru2.err == "usage: qasida wit-component" + " [-h] [-o OUTPUT] {encode,decode}" + " file\nqasida wit-component: error:" + " argument action: invalid choice:" + " 'bogus' (choose from 'encode'," + " 'decode')\n", ru2.out + ru2.err);
-    fails = fails + check("python module deleted", !file_exists("forge_lang/wit_component.py"), "forge_lang/wit_component.py still exists");
-    fails = fails + check("qasida implementation present", file_exists("forge_lang/tools_qasida/wit_component.fg"), "forge_lang/tools_qasida/wit_component.fg missing");
+    fails = fails + 64 * check("usage bad action", ru2.rc == 2 && ru2.out == "" && ru2.err == "usage: qasida wit-component" + " [-h] [-o OUTPUT] {encode,decode}" + " file\nqasida wit-component: error:" + " argument action: invalid choice:" + " 'bogus' (choose from 'encode'," + " 'decode')\n", ru2.out + ru2.err);
+    fails = fails + 128 * check("python module deleted", !file_exists("forge_lang/wit_component.py"), "forge_lang/wit_component.py still exists");
+    fails = fails + 256 * check("qasida implementation present", file_exists("forge_lang/tools_qasida/wit_component.fg"), "forge_lang/tools_qasida/wit_component.fg missing");
     let _rm: int = run_command("rm -rf " + scratch);
     let _rm: int = run_command("rm -rf " + scratch);
-    return fails == 0;
+    return fails;
 }
 
 fn test_wit_component_qasida_v1() -> bool {
     let a: bool = test_wit_component_exact_v1();
     let b: bool = test_wit_component_encode_errors_v1();
     let c: bool = test_wit_component_decode_errors_v1();
-    let d: bool = test_wit_component_paths_v1();
-    if a && b && c && d {
+    let d: int = test_wit_component_paths_v1();
+    if a && b && c && d == 0 {
         println("test_wit_component_qasida_v1: all passed");
         return true;
     }
