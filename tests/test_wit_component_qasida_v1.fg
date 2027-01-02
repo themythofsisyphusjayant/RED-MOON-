@@ -52,8 +52,8 @@ fn check(name: str, cond: bool, detail: str) -> int {
     return 1;
 }
 
-fn test_wit_component_qasida_v1() -> bool {
-    let scratch: str = "/tmp/qasida_witcomp_test_" + itoa(clock_micros());
+fn test_wit_component_exact_v1() -> bool {
+    let scratch: str = "/tmp/qasida_witcomp_exact_" + itoa(clock_micros());
     let _mk: int = run_command("mkdir -p " + scratch);
     let mut fails: int = 0;
     let demo_wit: str = scratch + "/demo.wit";
@@ -86,6 +86,14 @@ fn test_wit_component_qasida_v1() -> bool {
     let hy_out: str = scratch + "/hyphen.wasm";
     let r6: Res = run_cli(scratch, "hyphen", "wit-component encode " + hy_wit + " -o " + hy_out);
     fails = fails + check("hyphen/comments exact", r6.rc == 0 && hex_of(read_bytes(hy_out)) == "0061736d0d000100071a024001066d792d617267780078410104076d792d66756e630100", r6.out + r6.err + hex_of(read_bytes(hy_out)));
+    let _rm: int = run_command("rm -rf " + scratch);
+    return fails == 0;
+}
+
+fn test_wit_component_encode_errors_v1() -> bool {
+    let scratch: str = "/tmp/qasida_witcomp_encerr_" + itoa(clock_micros());
+    let _mk: int = run_command("mkdir -p " + scratch);
+    let mut fails: int = 0;
     let ew0: str = scratch + "/err0.wit";
     let _we0: bool = write_file(ew0, "world w { import f: func(); }");
     let re0: Res = run_cli(scratch, "err0", "wit-component encode " + ew0 + " -o " + scratch + "/err0.wasm");
@@ -158,6 +166,14 @@ fn test_wit_component_qasida_v1() -> bool {
     let _we17: bool = write_file(ew17, "\n\nworld w {\n export f: func(x: list<s64>);\n}");
     let re17: Res = run_cli(scratch, "err17", "wit-component encode " + ew17 + " -o " + scratch + "/err17.wasm");
     fails = fails + check("encode error line numbers", re17.rc == 1 && re17.out == "" && re17.err == "qasida: error: component encoding: type list<s64> in 'f' is not a primitive component type (list/option/result/record encoding is not in v1)\n" && !file_exists(scratch + "/err17.wasm"), re17.out + re17.err);
+    let _rm: int = run_command("rm -rf " + scratch);
+    return fails == 0;
+}
+
+fn test_wit_component_decode_errors_v1() -> bool {
+    let scratch: str = "/tmp/qasida_witcomp_decerr_" + itoa(clock_micros());
+    let _mk: int = run_command("mkdir -p " + scratch);
+    let mut fails: int = 0;
     let dw0: str = scratch + "/dec0.wasm";
     let _wd0: bool = write_bytes(dw0, [1, 97, 115, 109, 13, 0, 1, 0]);
     let rd0: Res = run_cli(scratch, "dec0", "wit-component decode " + dw0);
@@ -227,6 +243,16 @@ fn test_wit_component_qasida_v1() -> bool {
     let _wd16: bool = write_bytes(dw16, [0, 97, 115, 109, 13, 0, 1, 0, 7]);
     let rd16: Res = run_cli(scratch, "dec16", "wit-component decode " + dw16);
     fails = fails + check("decode error truncated section", rd16.rc == 1 && rd16.out == "" && rd16.err == "qasida: error: component decode: unexpected end\n", rd16.out + rd16.err);
+    let _rm: int = run_command("rm -rf " + scratch);
+    return fails == 0;
+}
+
+fn test_wit_component_paths_v1() -> bool {
+    let scratch: str = "/tmp/qasida_witcomp_paths_" + itoa(clock_micros());
+    let _mk: int = run_command("mkdir -p " + scratch);
+    let mut fails: int = 0;
+    let demo_wit: str = scratch + "/demo.wit";
+    let _w1: bool = write_file(demo_wit, "world w { export f: func(); }");
     let rm1: Res = run_cli(scratch, "missing", "wit-component encode " + scratch + "/nope.wit -o " + scratch + "/nope.wasm");
     fails = fails + check("missing input", rm1.rc == 1 && rm1.out == "" && rm1.err == "qasida: error: file not " + "found: " + scratch + "/nope.wit\n", rm1.out + rm1.err);
     let rm2: Res = run_cli(scratch, "dirin", "wit-component decode " + scratch);
@@ -246,7 +272,16 @@ fn test_wit_component_qasida_v1() -> bool {
     fails = fails + check("python module deleted", !file_exists("forge_lang/wit_component.py"), "forge_lang/wit_component.py still exists");
     fails = fails + check("qasida implementation present", file_exists("forge_lang/tools_qasida/wit_component.fg"), "forge_lang/tools_qasida/wit_component.fg missing");
     let _rm: int = run_command("rm -rf " + scratch);
-    if fails == 0 {
+    let _rm: int = run_command("rm -rf " + scratch);
+    return fails == 0;
+}
+
+fn test_wit_component_qasida_v1() -> bool {
+    let a: bool = test_wit_component_exact_v1();
+    let b: bool = test_wit_component_encode_errors_v1();
+    let c: bool = test_wit_component_decode_errors_v1();
+    let d: bool = test_wit_component_paths_v1();
+    if a && b && c && d {
         println("test_wit_component_qasida_v1: all passed");
         return true;
     }
