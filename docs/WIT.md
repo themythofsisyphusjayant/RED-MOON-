@@ -59,6 +59,21 @@ fn main() -> int { return add(40, 2); }
 - **`--wit` requires `--target wasm`.** Passing it with another
   target fails instead of being silently ignored.
 
+## Manifest and standalone check
+
+`qasida wit manifest prog.wit` prints the parsed
+world as one JSON object (schema version, world name,
+target ABI, exports and imports with parameter names
+and types; binary component encoding is reported
+false, as above). `qasida wit check prog.wit` checks
+a program against the world without building: it
+reads the program's functions from stdin, one per
+line, tab-separated as name, generic flag (`0`/`1`),
+return type, then parameter types, and applies the
+same rules as the `--wit` build check (which forwards
+to this program). Generic functions are skipped and
+`main` is exempt.
+
 ## Component-type bytes
 
 `qasida wit-component encode prog.wit [-o prog.component.wasm]`

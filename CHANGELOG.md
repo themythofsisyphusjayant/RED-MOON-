@@ -8,6 +8,34 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- forge_lang Qasida migration slice 7: WIT world
+  checking and the world manifest are Qasida.
+  `forge_lang/wit.py` (362 lines) is deleted;
+  `forge_lang/tools_qasida/wit.fg` is the
+  implementation behind the new `qasida wit manifest
+  FILE.wit` / `qasida wit check FILE.wit` subcommand
+  (check reads the program function list from stdin),
+  forwarded by the thin CLI handler through the
+  shared bootstrap launcher. The `--wit` build path
+  (`build --target wasm --wit`, `emit-wasm --wit`)
+  forwards the world check to the same program from
+  `compiler.py` over that stdin protocol, so build
+  stdout, stderr, exit codes, and emitted wasm are
+  unchanged, including parse errors with their
+  `line:0:` prefix and the missing/directory WIT
+  path errors. Manifest JSON matches the old
+  `world_manifest` dict exactly. Own test
+  `tests/test_wit_qasida_v1.fg` pins the exact
+  pre-migration manifest, check verdicts and errors,
+  parse errors, and build paths (a non-UTF-8 `.wit`
+  file now prints one stderr line and exits 1
+  instead of a traceback; identifiers are ASCII).
+  First `qasida wit` run or `--wit` build builds
+  and caches the Qasida program, like the other
+  Qasida tools. Scope is unchanged: interface
+  checking and the manifest only, no
+  component-model binary.
+
 - forge_lang Qasida migration slice 6: WASM
   component-type encoding for WIT worlds is Qasida.
   `forge_lang/wit_component.py` (217 lines) is

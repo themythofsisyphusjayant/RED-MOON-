@@ -101,7 +101,7 @@ CLI-only tool modules.
 | `verify.py` | 342 | cli leaf | — | cli |
 | `refine.py` | 345 | compiler core/helper | — | checker, cli |
 | `untrusted.py` | 349 | cli leaf | — | cli |
-| `wit.py` | 362 | cli leaf | — | compiler |
+| `wit.py` | 362 | cli leaf — DELETED slice 7 | tools_qasida/wit.fg (slice 7) | compiler |
 | `dispatch.py` | 409 | infra (thin exception) | — | launcher |
 | `fat_strings.py` | 410 | cli leaf | — | cli |
 | `smt.py` | 544 | compiler core/helper | — | verify |
@@ -515,6 +515,94 @@ the validating decoder.
   program, like guide/lint/replay/seal/modelcheck/
   releasekit/signatures.
 
+## Slice 7: wit.py deleted (362 lines)
+
+`forge_lang/wit.py` was the next candidate: its parser
+half already existed in Qasida
+(`tools_qasida/wit_component.fg`, slice 6), but
+`compiler.py` imported `parse_wit` / `check_world`
+in-process for `--wit` builds, and the shared harness
+pinned `world_manifest` directly. This slice gives
+the build path the hosted/tool subprocess forwarding
+the audit called for, in the daemon's cold-check
+delegation shape.
+
+- New `forge_lang/tools_qasida/wit.fg` is the
+  implementation, reusing the `wit_component.fg`
+  tokenizer and package/world/export/import/func
+  grammar, extended to keep import signatures and
+  each type's canonical form (or first unmapped node)
+  alongside its repr. It sits behind the new
+  `qasida wit manifest FILE.wit` /
+  `qasida wit check FILE.wit` subcommand: manifest
+  prints the old `world_manifest` dict as one JSON
+  object (`json.dumps` shape, binary component
+  encoding still false); check reads the program's
+  functions from stdin (tab-separated name, generic
+  flag, return type, parameter types) and applies
+  the exact `check_world` rules — imports rejected
+  by name, generic functions and `main` skipped,
+  duplicate functions last-wins, arity/parameter/
+  return matching, undeclared functions, and the
+  int/float/bool/str/[T] type mapping with the
+  innermost unmapped type named.
+- `_cmd_wit` in `forge_lang/cli.py` only forwards
+  argv through the shared bootstrap launcher;
+  dispatch routes the subcommand to that handler.
+  `compile_file_wasm` in `forge_lang/compiler.py`
+  forwards the `--wit` check to the same program:
+  it serialises `program.funcs` to the tool's stdin
+  and turns its one-line error back into the
+  `ForgeError` the CLI prints, so `build --target
+  wasm --wit` and `emit-wasm --wit` stdout, stderr,
+  exit codes, and emitted wasm bytes are unchanged.
+  A missing or directory WIT path raises the same
+  `OSError` the old in-process `open()` raised
+  (including the CLI reporting the source file for a
+  missing WIT path, as before).
+- `forge_lang/wit.py` is deleted. Net Python: 290
+  fewer lines in `forge_lang/` (362 deleted,
+  compiler.py 36 added for the forwarding protocol,
+  cli.py 34 added for the subparser and handler,
+  dispatch.py 2 added); 72 modules, 55,062 lines
+  remain. The web playground's compiler file list
+  drops `wit.py`, and the complexity baseline drops
+  its three entries.
+- `tests/test_wit_qasida_v1.fg` (added to the CI
+  core list) pins the exact pre-migration behaviour:
+  manifest JSON for the demo/empty/imports/list/
+  hyphenated worlds, the dispatch route, check
+  success (generic/main skip, nested lists,
+  duplicate last-wins), every check error (imports,
+  missing, arity, parameter, nested bad WIT type,
+  bad return, return missing/extra, undeclared,
+  unmapped forge type), the parse error shapes with
+  `line:0:` prefixes, the emit-wasm/build `--wit`
+  paths (success, mismatch, missing, directory,
+  wrong target), missing/directory/non-UTF-8
+  manifest input, and argparse usage errors
+  (behaviour-pinned, not exact wording). The shared
+  harness's incremental-cache case now pins the
+  manifest through the CLI instead of importing the
+  deleted module. During the slice the tool was
+  also compared against the Python implementation
+  on 252 manifest/check cases (hand-written shapes
+  plus seeded random worlds, mutations, and program
+  function lists): identical stdout, stderr, and
+  exit codes.
+- Limits: identifiers are ASCII (the Python
+  tokenizer accepted Unicode letters via
+  `str.isalpha`); a non-UTF-8 `.wit` file prints one
+  stderr line (`qasida: error: invalid UTF-8 in
+  ...`) and exits 1 instead of a decode traceback;
+  strings may not contain NUL (the runtime's strings
+  are C strings). First `qasida wit` run (and first
+  `--wit` build) builds and caches the Qasida
+  program, like guide/lint/replay/seal/modelcheck/
+  releasekit/signatures/wit-component. Scope is
+  unchanged: interface checking and the manifest
+  only, no component-model binary.
+
 ## Next candidates, with blockers
 
 In leaf order (CLI-only importers, smallest first):
@@ -531,19 +619,15 @@ In leaf order (CLI-only importers, smallest first):
   in-process (compile/check/graph per request), so each
   needs a hosted-compiler subprocess protocol first —
   the daemon's cold-check delegation is the precedent.
-- `wit.py` (362): the next candidate, now blocked
-  on the build path. Its parser half already exists
-  in Qasida (`tools_qasida/wit_component.fg`, slice
-  6), but `compiler.py` imports `parse_wit` /
-  `check_world` in-process for `--wit` builds, so
-  deleting it needs the build path to forward the
-  world check to a hosted/tool subprocess (the
-  daemon's cold-check delegation is the precedent)
-  or a hosted-compiler WIT surface. `capdiff.py`,
-  `repl.py`, and `stackusage.py` are blocked the
-  same way: each drives the Python compiler
-  in-process and needs that hosted subprocess
-  protocol first.
+- `capdiff.py` (70), `repl.py` (132), and
+  `stackusage.py` (228) remain blocked on a hosted
+  subprocess protocol: each drives the Python
+  compiler in-process (capability sets, per-request
+  compile/check, frame measurement) and needs the
+  hosted-compiler surface first. The slice 7 WIT
+  forwarding is the narrow precedent — a leaf check
+  over serialised function signatures — not yet a
+  general compile/check protocol.
 - Compiler core and helpers (checker, codegen, parser,
   expand, infer, loopproof, lexer, pretty, diagnostics,
   effects, contracts, generators, and the small

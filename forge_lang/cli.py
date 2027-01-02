@@ -234,6 +234,18 @@ def main(argv=None):
     p.add_argument("-o", "--output", default=None,
                    help="encode output path (default: FILE with "
                         ".wit replaced by .component.wasm)")
+    # WIT world manifest / interface check, in Qasida
+    # (tools_qasida/wit.fg). The --wit build check
+    # forwards to the same program from compiler.py.
+    p = sub.add_parser("wit",
+                       help="print a WIT world manifest, or "
+                            "check a program function list "
+                            "(stdin) against the world")
+    p.add_argument("action", choices=["manifest", "check"],
+                   help="manifest prints the world as JSON; "
+                        "check reads tab-separated program "
+                        "functions from stdin")
+    p.add_argument("file", help="WIT world file")
     p = sub.add_parser(
         "test",
         help="run the test suite (full suite by default; "
@@ -1118,6 +1130,27 @@ def _cmd_wit_component(args):
     return subprocess.run(cmd, check=False).returncode
 
 
+def _cmd_wit(args):
+    # The implementation is Qasida
+    # (tools_qasida/wit.fg); this handler only forwards
+    # argv through the shared bootstrap launcher, as
+    # guide/lint/daemon/replay/seal/modelcheck/
+    # releasekit/signatures/wit-component do. The old
+    # forge_lang/wit.py is deleted (forge_lang Qasida
+    # migration slice 7). For check, stdin (the program
+    # function list) is inherited.
+    from forge_lang.bootstrap_launcher import cached_binary, raise_stack
+    try:
+        binary = cached_binary("wit")
+    except OSError as e:
+        print(f"qasida wit: {e}", file=sys.stderr)
+        return 1
+    raise_stack()
+    return subprocess.run(
+        [binary, args.action, args.file],
+        check=False).returncode
+
+
 _CMD_HANDLERS = {
     "fmt": _cmd_fmt,
     "doc": _cmd_doc,
@@ -1137,6 +1170,7 @@ _CMD_HANDLERS = {
     "modelcheck": _cmd_modelcheck,
     "replay": _cmd_replay,
     "wit-component": _cmd_wit_component,
+    "wit": _cmd_wit,
     "emit": _cmd_emit,
     "stack": _cmd_stack,
     "emit-big32": _cmd_emit_big32,

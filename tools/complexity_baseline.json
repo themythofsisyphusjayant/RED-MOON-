@@ -231,8 +231,5 @@
  "forge_lang/unions.py::find_unions": 30,
  "forge_lang/untrusted.py::call_labels": 11,
  "forge_lang/untrusted.py::walk": 19,
- "forge_lang/wit.py::_tokenize": 12,
- "forge_lang/wit.py::check_world": 16,
- "forge_lang/wit.py::parse": 12,
  "forge_lang/wit_component.py::decode_component_type": 17
 }

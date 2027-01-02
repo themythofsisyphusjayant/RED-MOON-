@@ -396,6 +396,45 @@ def compile_file_rv(path, freestanding=False, stack_top=None):
     return generate_rv(program, types, stack_top=stack_top), program
 
 
+def _check_wit_world(wit_path, funcs):
+    """Forward the --wit world check to tools_qasida/wit.fg.
+
+    Thin subprocess protocol only (forge_lang Qasida
+    migration slice 7): the Qasida program parses the
+    world and checks it; this side only serialises the
+    program functions (name, generic flag, return type,
+    parameter types; tab-separated, one per line) to its
+    stdin and turns its one-line error back into the
+    ForgeError the CLI prints. A missing or directory
+    WIT path raises the same OSError the old in-process
+    open() raised, before any subprocess runs.
+    """
+    if os.path.isdir(wit_path):
+        raise IsADirectoryError(21, "Is a directory", wit_path)
+    if not os.path.exists(wit_path):
+        raise FileNotFoundError(
+            2, "No such file or directory", wit_path)
+    from .bootstrap_launcher import cached_binary, raise_stack
+    lines = ["\t".join(
+        [fn.name,
+         "1" if getattr(fn, "type_params", None) else "0",
+         fn.ret, *[pt for _pn, pt in fn.params]])
+        for fn in funcs]
+    try:
+        binary = cached_binary("wit")
+    except OSError as e:
+        raise ForgeError(str(e)) from e
+    raise_stack()
+    proc = subprocess.run(
+        [binary, "check", wit_path],
+        input="\n".join(lines) + ("\n" if lines else ""),
+        capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        msg = proc.stderr.rstrip("\n")
+        msg = msg.removeprefix("qasida: error: ")
+        raise ForgeError(msg or "wit check failed")
+
+
 def compile_file_wasm(path, wit_path=None):
     """Forge source -> WebAssembly binary (subset, see codegen_wasm).
 
@@ -410,10 +449,7 @@ def compile_file_wasm(path, wit_path=None):
     _reject_errno_builtins(program, "wasm")
     types = infer_types(program)
     if wit_path is not None:
-        from .wit import check_world, parse_wit
-        with open(wit_path, encoding="utf-8") as f:
-            world = parse_wit(f.read())
-        check_world(world, program.funcs)
+        _check_wit_world(wit_path, program.funcs)
     return generate_wasm(program, types), program
 
 

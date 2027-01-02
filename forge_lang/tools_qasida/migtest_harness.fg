@@ -5485,11 +5485,12 @@ fn mt_run_bespoke15(tag: str, mode: int, title: str, prog: str, expected: str, n
             i4 = i4 + 1;
         }
         let _w4d: bool = write_file(scratch_abs + "/wit.txt", progs[3]);
-        let code4c: str = "import json\nfrom forge_lang.wit import world_manifest\nm = world_manifest(open('" + scratch_abs + "/wit.txt').read())\nprint(m['world'])\nprint(m['binary_component_encoding'])\nprint(json.dumps(m['exports']))\nprint(json.dumps(m['imports']))";
-        let r4c: MtRes = mt_py13(ctx, "", code4c);
-        let lines4c: [str] = mt_lines13(r4c.out);
-        let want_exports4: str = "[{\"name\": \"add\", \"params\": [{\"name\": \"a\", \"type\": \"s64\"}, {\"name\": \"b\", \"type\": \"s64\"}], \"result\": \"s64\"}]";
-        if len(lines4c) < 4 || lines4c[0] != "calc" || lines4c[1] != "False" || lines4c[2] != want_exports4 || lines4c[3] != "[]" {
+        // The WIT manifest is Qasida (tools_qasida/wit.fg,
+        // forge_lang migration slice 7); pin it through
+        // the CLI instead of importing the deleted module.
+        let r4c: MtRes = mt_forge(ctx, " --python", ["wit", "manifest", scratch_abs + "/wit.txt"]);
+        let want_manifest4: str = "{\"schema_version\": \"1.0\", \"world\": \"calc\", \"target_abi\": \"wasi-component-preview\", \"binary_component_encoding\": false, \"exports\": [{\"name\": \"add\", \"params\": [{\"name\": \"a\", \"type\": \"s64\"}, {\"name\": \"b\", \"type\": \"s64\"}], \"result\": \"s64\"}], \"imports\": []}\n";
+        if r4c.rc != 0 || r4c.out != want_manifest4 || r4c.err != "" {
             return mt_bespoke_fail(ctx, "FAIL: incremental WIT manifest " + r4c.out + r4c.err);
         }
         println("incremental_cache_v1: all checks passed");

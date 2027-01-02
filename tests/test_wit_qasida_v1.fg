@@ -1,0 +1,230 @@
+struct Res {
+    rc: int;
+    out: str;
+    err: str;
+}
+
+fn itoa(n: int) -> str {
+    if n == 0 {
+        return "0";
+    }
+    let mut v: int = n;
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    return out;
+}
+
+fn run_cli(scratch: str, tag: str, argv: str) -> Res {
+    let out_path: str = scratch + "/" + tag + ".out";
+    let err_path: str = scratch + "/" + tag + ".err";
+    let rc: int = run_command("python3 forge.py --python " + argv + " > " + out_path + " 2> " + err_path);
+    return Res { rc: rc, out: read_file(out_path), err: read_file(err_path) };
+}
+
+fn run_cli_stdin(scratch: str, tag: str, argv: str, stdin_text: str) -> Res {
+    let in_path: str = scratch + "/" + tag + ".in";
+    let _w: bool = write_file(in_path, stdin_text);
+    let out_path: str = scratch + "/" + tag + ".out";
+    let err_path: str = scratch + "/" + tag + ".err";
+    let rc: int = run_command("python3 forge.py --python " + argv + " < " + in_path + " > " + out_path + " 2> " + err_path);
+    return Res { rc: rc, out: read_file(out_path), err: read_file(err_path) };
+}
+
+fn run_dispatch(scratch: str, tag: str, argv: str) -> Res {
+    let out_path: str = scratch + "/" + tag + ".out";
+    let err_path: str = scratch + "/" + tag + ".err";
+    let rc: int = run_command("python3 forge.py " + argv + " > " + out_path + " 2> " + err_path);
+    return Res { rc: rc, out: read_file(out_path), err: read_file(err_path) };
+}
+
+fn contains(s: str, sub: str) -> bool {
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn check(name: str, cond: bool, detail: str) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name + ": " + detail);
+    eprintln("FAIL " + name + ": " + detail);
+    return 1;
+}
+
+fn demo_wit_text() -> str {
+    return "package qasida:demo;\nworld demo {\n" + "    export add: func(a: s64, b: s64) -> s64;\n" + "    export greet: func(name: string) -> string;\n" + "    export shout: func(msg: string);\n}\n";
+}
+
+fn demo_prog_text() -> str {
+    return "add\t0\tint\tint\tint\n" + "greet\t0\tstr\tstr\n" + "shout\t0\tvoid\tstr\n" + "main\t0\tint\n";
+}
+
+fn test_wit_manifest_v1() -> bool {
+    let scratch: str = "/tmp/qasida_wit_manifest_" + itoa(clock_micros());
+    let _mk: int = run_command("mkdir -p " + scratch);
+    let mut fails: int = 0;
+    let demo_wit: str = scratch + "/demo.wit";
+    let _w1: bool = write_file(demo_wit, demo_wit_text());
+    let r1: Res = run_cli(scratch, "manifest", "wit manifest " + demo_wit);
+    fails = fails + check("manifest demo exact", r1.rc == 0 && r1.err == "" && r1.out == "{\"schema_version\": \"1.0\", \"world\": \"demo\", \"target_abi\": \"wasi-component-preview\", \"binary_component_encoding\": false, \"exports\": [{\"name\": \"add\", \"params\": [{\"name\": \"a\", \"type\": \"s64\"}, {\"name\": \"b\", \"type\": \"s64\"}], \"result\": \"s64\"}, {\"name\": \"greet\", \"params\": [{\"name\": \"name\", \"type\": \"string\"}], \"result\": \"string\"}, {\"name\": \"shout\", \"params\": [{\"name\": \"msg\", \"type\": \"string\"}], \"result\": null}], \"imports\": []}\n", r1.out + r1.err);
+    let r1b: Res = run_dispatch(scratch, "dispatch", "wit manifest " + demo_wit);
+    fails = fails + check("dispatch route identical", r1b.rc == 0 && r1b.out == r1.out && r1b.err == "", r1b.out + r1b.err);
+    let empty_wit: str = scratch + "/empty.wit";
+    let _w2: bool = write_file(empty_wit, "world w {}");
+    let r2: Res = run_cli(scratch, "empty", "wit manifest " + empty_wit);
+    fails = fails + check("manifest empty exact", r2.rc == 0 && r2.out == "{\"schema_version\": \"1.0\", \"world\": \"w\", \"target_abi\": \"wasi-component-preview\", \"binary_component_encoding\": false, \"exports\": [], \"imports\": []}\n", r2.out + r2.err);
+    let full_wit: str = scratch + "/full.wit";
+    let _w3: bool = write_file(full_wit, "// c\n/* block\n*/ world my-world {\n" + " import host-log: func(msg: string);\n" + " export total: func(xs: list<s64>,) -> list<list<bool>>;\n" + " export ratio: func(x: f64) -> f64;\n}\n");
+    let r3: Res = run_cli(scratch, "full", "wit manifest " + full_wit);
+    fails = fails + check("manifest imports/list/hyphen exact", r3.rc == 0 && r3.out == "{\"schema_version\": \"1.0\", \"world\": \"my-world\", \"target_abi\": \"wasi-component-preview\", \"binary_component_encoding\": false, \"exports\": [{\"name\": \"total\", \"params\": [{\"name\": \"xs\", \"type\": \"list<s64>\"}], \"result\": \"list<list<bool>>\"}, {\"name\": \"ratio\", \"params\": [{\"name\": \"x\", \"type\": \"f64\"}], \"result\": \"f64\"}], \"imports\": [{\"name\": \"host-log\", \"params\": [{\"name\": \"msg\", \"type\": \"string\"}], \"result\": null}]}\n", r3.out + r3.err);
+    let _rm: int = run_command("rm -rf " + scratch);
+    return fails == 0;
+}
+
+fn test_wit_check_v1() -> bool {
+    let scratch: str = "/tmp/qasida_wit_check_" + itoa(clock_micros());
+    let _mk: int = run_command("mkdir -p " + scratch);
+    let mut fails: int = 0;
+    let demo_wit: str = scratch + "/demo.wit";
+    let _w1: bool = write_file(demo_wit, demo_wit_text());
+    let r1: Res = run_cli_stdin(scratch, "ok", "wit check " + demo_wit, demo_prog_text());
+    fails = fails + check("check demo ok silent", r1.rc == 0 && r1.out == "" && r1.err == "", r1.out + r1.err);
+    let r2: Res = run_cli_stdin(scratch, "generic", "wit check " + demo_wit, "helper\t1\tFoo\tBar\n" + demo_prog_text());
+    fails = fails + check("generic and main skipped", r2.rc == 0 && r2.err == "", r2.out + r2.err);
+    let list_wit: str = scratch + "/list.wit";
+    let _w2: bool = write_file(list_wit, "world w { export total: func(xs: list<list<s64>>) -> s64; }");
+    let r3: Res = run_cli_stdin(scratch, "list", "wit check " + list_wit, "total\t0\tint\t[[int]]\n");
+    fails = fails + check("nested list mapping", r3.rc == 0 && r3.err == "", r3.out + r3.err);
+    let r4: Res = run_cli_stdin(scratch, "dup", "wit check " + demo_wit, "add\t0\tstr\n" + demo_prog_text());
+    fails = fails + check("duplicate function last wins", r4.rc == 0 && r4.err == "", r4.out + r4.err);
+    let imp_wit: str = scratch + "/imp.wit";
+    let _w3: bool = write_file(imp_wit, "world w { import a: func(); import b: func(x: s64); }");
+    let r5: Res = run_cli_stdin(scratch, "imports", "wit check " + imp_wit, "");
+    fails = fails + check("imports rejected named", r5.rc == 1 && r5.out == "" && r5.err == "qasida: error: WIT imports are not supported: the WASM backend emits a self-contained module with no imports (world imports: a, b)\n", r5.out + r5.err);
+    let r6: Res = run_cli_stdin(scratch, "missing", "wit check " + demo_wit, "add\t0\tint\tint\tint\n");
+    fails = fails + check("missing export function", r6.rc == 1 && r6.err == "qasida: error: world exports 'greet' but the program has no such function\n", r6.out + r6.err);
+    let r7: Res = run_cli_stdin(scratch, "arity", "wit check " + demo_wit, "add\t0\tint\tint\ngreet\t0\tstr\tstr\nshout\t0\tvoid\tstr\n");
+    fails = fails + check("arity mismatch", r7.rc == 1 && r7.err == "qasida: error: world export 'add' declares 2 parameter(s) but the function takes 1\n", r7.out + r7.err);
+    let r8: Res = run_cli_stdin(scratch, "param", "wit check " + demo_wit, "add\t0\tint\tint\tfloat\ngreet\t0\tstr\tstr\nshout\t0\tvoid\tstr\n");
+    fails = fails + check("parameter type mismatch", r8.rc == 1 && r8.err == "qasida: error: world export 'add' parameter 2: WIT type s64 but the function takes f64\n", r8.out + r8.err);
+    let bad_wit: str = scratch + "/badtype.wit";
+    let _w4: bool = write_file(bad_wit, "world w { export f: func(x: list<u32>); }");
+    let r9: Res = run_cli_stdin(scratch, "badtype", "wit check " + bad_wit, "f\t0\tvoid\t[int]\n");
+    fails = fails + check("nested bad WIT type named", r9.rc == 1 && r9.err == "qasida: error: WIT type u32 has no Qasida equivalent on the WASM backend\n", r9.out + r9.err);
+    let badret_wit: str = scratch + "/badret.wit";
+    let _w5: bool = write_file(badret_wit, "world w { export f: func() -> option<s64>; }");
+    let r10: Res = run_cli_stdin(scratch, "badret", "wit check " + badret_wit, "f\t0\tvoid\n");
+    fails = fails + check("bad WIT return before void mismatch", r10.rc == 1 && r10.err == "qasida: error: WIT type option<s64> has no Qasida equivalent on the WASM backend\n", r10.out + r10.err);
+    let r11: Res = run_cli_stdin(scratch, "retvoid", "wit check " + demo_wit, "add\t0\tvoid\tint\tint\ngreet\t0\tstr\tstr\nshout\t0\tvoid\tstr\n");
+    fails = fails + check("return missing", r11.rc == 1 && r11.err == "qasida: error: world export 'add' returns s64 but the function returns nothing\n", r11.out + r11.err);
+    let r12: Res = run_cli_stdin(scratch, "retextra", "wit check " + demo_wit, "add\t0\tint\tint\tint\ngreet\t0\tstr\tstr\nshout\t0\tint\tstr\n");
+    fails = fails + check("return extra", r12.rc == 1 && r12.err == "qasida: error: world export 'shout' returns nothing but the function returns s64\n", r12.out + r12.err);
+    let r13: Res = run_cli_stdin(scratch, "undeclared", "wit check " + demo_wit, demo_prog_text() + "extra\t0\tvoid\n");
+    fails = fails + check("undeclared function", r13.rc == 1 && r13.err == "qasida: error: function 'extra' is not declared in the world's exports (add it to the world or remove it from the program)\n", r13.out + r13.err);
+    let r14: Res = run_cli_stdin(scratch, "unmapped", "wit check " + demo_wit, "add\t0\tint\t[Foo]\tint\ngreet\t0\tstr\tstr\nshout\t0\tvoid\tstr\n");
+    fails = fails + check("unmapped forge type innermost", r14.rc == 1 && r14.err == "qasida: error: function 'add' uses type 'Foo', which has no WIT mapping on the WASM backend\n", r14.out + r14.err);
+    let r15: Res = run_cli_stdin(scratch, "malformed", "wit check " + demo_wit, "bogus\n");
+    fails = fails + check("malformed stdin line", r15.rc == 1 && r15.err == "qasida: error: wit check: malformed program function line: 'bogus'\n", r15.out + r15.err);
+    let _rm: int = run_command("rm -rf " + scratch);
+    return fails == 0;
+}
+
+fn test_wit_parse_errors_v1() -> bool {
+    let scratch: str = "/tmp/qasida_wit_parse_" + itoa(clock_micros());
+    let _mk: int = run_command("mkdir -p " + scratch);
+    let mut fails: int = 0;
+    let cases: [str] = ["world w {\n export logger: logging;\n}", "interface i {}", "type x;", "use a;", "package a:b;", "world w {} world v {}", "world w {", "/* unterminated", "world w {} @", "world w { export f: func(a: s64) -> s64 }", "world w { foo f: func(); }"];
+    let wants: [str] = ["qasida: error: 2:0: only func exports/imports are supported in WIT worlds; export 'logger' is not a func (interface references are not supported)\n", "qasida: error: 1:0: interface declarations are not supported in WIT files here; only package + one world with func exports/imports are\n", "qasida: error: 1:0: type declarations are not supported in WIT files here; only package + one world with func exports/imports are\n", "qasida: error: 1:0: use declarations are not supported in WIT files here; only package + one world with func exports/imports are\n", "qasida: error: no world declaration found in WIT file\n", "qasida: error: 1:0: only one world is supported in a WIT file\n", "qasida: error: 1:0: unterminated world in WIT file\n", "qasida: error: 1:0: unterminated block comment in WIT file\n", "qasida: error: 1:0: unexpected character '@' in WIT file\n", "qasida: error: 1:0: expected ';' in WIT file, got '}'\n", "qasida: error: 1:0: unexpected 'foo' in world; only export/import func declarations are supported\n"];
+    let mut i: int = 0;
+    while i < len(cases) {
+        let path: str = scratch + "/case" + itoa(i) + ".wit";
+        let _w: bool = write_file(path, cases[i]);
+        let r: Res = run_cli(scratch, "parse" + itoa(i), "wit manifest " + path);
+        fails = fails + check("parse error " + itoa(i), r.rc == 1 && r.out == "" && r.err == wants[i], r.out + r.err);
+        i = i + 1;
+    }
+    let _rm: int = run_command("rm -rf " + scratch);
+    return fails == 0;
+}
+
+fn test_wit_build_path_v1() -> bool {
+    let scratch: str = "/tmp/qasida_wit_build_" + itoa(clock_micros());
+    let _mk: int = run_command("mkdir -p " + scratch);
+    let mut fails: int = 0;
+    let prog: str = scratch + "/prog.fg";
+    let _wp: bool = write_file(prog, "fn add(a: int, b: int) -> int { return a + b; }\n" + "fn greet(name: str) -> str { return \"hi \" + name; }\n" + "fn shout(msg: str) { println(msg); }\n" + "fn main() -> int { return add(40, 2); }\n");
+    let demo_wit: str = scratch + "/demo.wit";
+    let _ww: bool = write_file(demo_wit, demo_wit_text());
+    let out_wasm: str = scratch + "/prog.wasm";
+    let r1: Res = run_cli(scratch, "emit", "emit-wasm " + prog + " --wit " + demo_wit + " -o " + out_wasm);
+    let magic: [int] = read_bytes(out_wasm);
+    fails = fails + check("emit-wasm --wit ok", r1.rc == 0 && r1.err == "" && contains(r1.out, "built wasm: " + out_wasm + " (") && len(magic) > 4 && magic[0] == 0 && magic[1] == 97 && magic[2] == 115 && magic[3] == 109, r1.out + r1.err);
+    let out2: str = scratch + "/prog2.wasm";
+    let r2: Res = run_cli(scratch, "build", "build " + prog + " --target wasm --wit " + demo_wit + " -o " + out2);
+    fails = fails + check("build --target wasm --wit ok", r2.rc == 0 && r2.err == "" && contains(r2.out, "built wasm: " + out2 + " ("), r2.out + r2.err);
+    let bad_wit: str = scratch + "/bad.wit";
+    let _wb: bool = write_file(bad_wit, "world demo { export add: func(a: s64, b: f64) -> s64; export greet: func(name: string) -> string; export shout: func(msg: string); }");
+    let r3: Res = run_cli(scratch, "emitbad", "emit-wasm " + prog + " --wit " + bad_wit + " -o " + scratch + "/bad.wasm");
+    fails = fails + check("emit-wasm --wit mismatch exact", r3.rc == 1 && r3.out == "" && r3.err == "qasida: error: world export 'add' parameter 2: WIT type f64 but the function takes s64\n" && !file_exists(scratch + "/bad.wasm"), r3.out + r3.err);
+    let r4: Res = run_cli(scratch, "emitmissing", "emit-wasm " + prog + " --wit " + scratch + "/nope.wit -o " + scratch + "/bad2.wasm");
+    fails = fails + check("emit-wasm missing wit reports source", r4.rc == 1 && r4.out == "" && r4.err == "qasida: error: file not found: " + prog + "\n", r4.out + r4.err);
+    let r5: Res = run_cli(scratch, "emitdir", "emit-wasm " + prog + " --wit " + scratch + " -o " + scratch + "/bad3.wasm");
+    fails = fails + check("emit-wasm directory wit exact", r5.rc == 1 && r5.out == "" && r5.err == "qasida: error: [Errno 21] Is a directory: '" + scratch + "'\n", r5.out + r5.err);
+    let r6: Res = run_cli(scratch, "wrongtarget", "build " + prog + " --wit " + demo_wit + " -o " + scratch + "/prog3");
+    fails = fails + check("--wit requires wasm target", r6.rc == 1 && r6.err == "qasida: error: --wit requires --target wasm\n", r6.out + r6.err);
+    let _rm: int = run_command("rm -rf " + scratch);
+    return fails == 0;
+}
+
+fn test_wit_paths_v1() -> int {
+    let scratch: str = "/tmp/qasida_wit_paths_" + itoa(clock_micros());
+    let _mk: int = run_command("mkdir -p " + scratch);
+    let mut fails: int = 0;
+    let r1: Res = run_cli(scratch, "missing", "wit manifest " + scratch + "/nope.wit");
+    fails = fails + 1 * check("missing input", r1.rc == 1 && r1.out == "" && r1.err == "qasida: error: file not found: " + scratch + "/nope.wit\n", r1.out + r1.err);
+    let r2: Res = run_cli(scratch, "dirin", "wit manifest " + scratch);
+    fails = fails + 2 * check("directory input", r2.rc == 1 && r2.out == "" && r2.err == "qasida: error: [Errno 21] Is a directory: '" + scratch + "'\n", r2.out + r2.err);
+    let bad_utf: str = scratch + "/badutf.wit";
+    let _wb: bool = write_bytes(bad_utf, [119, 255, 10]);
+    let r3: Res = run_cli(scratch, "badutf", "wit manifest " + bad_utf);
+    fails = fails + 4 * check("non-utf8 input", r3.rc == 1 && r3.out == "" && r3.err == "qasida: error: invalid UTF-8 in " + bad_utf + "\n", r3.out + r3.err);
+    let r4: Res = run_cli(scratch, "usage1", "wit");
+    fails = fails + 8 * check("usage missing args", r4.rc == 2 && r4.out == "" && contains(r4.err, "usage: qasida wit") && contains(r4.err, "manifest") && contains(r4.err, "check"), r4.out + r4.err);
+    let r5: Res = run_cli(scratch, "usage2", "wit bogus x");
+    fails = fails + 16 * check("usage bad action", r5.rc == 2 && r5.out == "" && contains(r5.err, "usage: qasida wit") && contains(r5.err, "invalid choice") && contains(r5.err, "bogus") && contains(r5.err, "manifest") && contains(r5.err, "check"), r5.out + r5.err);
+    fails = fails + 32 * check("python module deleted", !file_exists("forge_lang/wit.py"), "forge_lang/wit.py still exists");
+    fails = fails + 64 * check("qasida implementation present", file_exists("forge_lang/tools_qasida/wit.fg"), "forge_lang/tools_qasida/wit.fg missing");
+    let _rm: int = run_command("rm -rf " + scratch);
+    return fails;
+}
+
+fn test_wit_qasida_v1() -> bool {
+    let a: bool = test_wit_manifest_v1();
+    let b: bool = test_wit_check_v1();
+    let c: bool = test_wit_parse_errors_v1();
+    let d: bool = test_wit_build_path_v1();
+    let e: int = test_wit_paths_v1();
+    if a && b && c && d && e == 0 {
+        println("test_wit_qasida_v1: all passed");
+        return true;
+    }
+    println("test_wit_qasida_v1: failures above");
+    return false;
+}
+
+fn main() -> int {
+    if test_wit_qasida_v1() {
+        return 0;
+    }
+    return 1;
+}

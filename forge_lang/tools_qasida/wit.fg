@@ -1,0 +1,847 @@
+struct Toks {
+    kind: [str];
+    val: [str];
+    line: [int];
+    err: str;
+}
+
+struct World {
+    name: str;
+    err: str;
+    fn_name: [str];
+    fn_kind: [str];
+    fn_pstart: [int];
+    fn_pcount: [int];
+    fn_has_ret: [bool];
+    fn_ret_repr: [str];
+    fn_ret_canon: [str];
+    fn_ret_bad: [str];
+    p_name: [str];
+    p_type_repr: [str];
+    p_type_canon: [str];
+    p_type_bad: [str];
+}
+
+struct Parser {
+    toks: Toks;
+    pos: int;
+    err: str;
+}
+
+struct TypeRes {
+    p: Parser;
+    name: str;
+    repr: str;
+    canon: str;
+    bad: str;
+}
+
+struct IdentRes {
+    p: Parser;
+    value: str;
+}
+
+struct FuncRes {
+    p: Parser;
+    p_name: [str];
+    p_type_repr: [str];
+    p_type_canon: [str];
+    p_type_bad: [str];
+    has_ret: bool;
+    ret_repr: str;
+    ret_canon: str;
+    ret_bad: str;
+}
+
+struct CanonRes {
+    canon: str;
+    err: str;
+}
+
+struct Prog {
+    name: [str];
+    pstart: [int];
+    pcount: [int];
+    has_ret: [bool];
+    ret_canon: [str];
+    p_canon: [str];
+    err: str;
+}
+
+fn itoa(n: int) -> str {
+    if n == 0 {
+        return "0";
+    }
+    let mut v: int = n;
+    let mut neg: bool = false;
+    if v < 0 {
+        neg = true;
+        v = 0 - v;
+    }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg {
+        out = "-" + out;
+    }
+    return out;
+}
+
+fn hex2(n: int) -> str {
+    let digits: str = "0123456789abcdef";
+    return substr(digits, n / 16 % 16, 1) + substr(digits, n % 16, 1);
+}
+
+fn py_repr_char(c: str) -> str {
+    if c == "'" {
+        return "\"'\"";
+    }
+    if c == "\\" {
+        return "'\\\\'";
+    }
+    let b: int = char_at(c, 0);
+    if b < 32 || b == 127 {
+        return "'\\x" + hex2(b) + "'";
+    }
+    return "'" + c + "'";
+}
+
+fn py_repr(s: str) -> str {
+    return "'" + s + "'";
+}
+
+fn valid_utf8(s: str) -> bool {
+    let mut i: int = 0;
+    while i < len(s) {
+        let b0: int = char_at(s, i);
+        if b0 < 128 {
+            i = i + 1;
+            continue;
+        }
+        let mut width: int = 0;
+        let mut cp: int = 0;
+        if b0 >= 194 && b0 < 224 {
+            width = 2;
+            cp = (b0 - 192) * 64;
+        } else if b0 >= 224 && b0 < 240 {
+            width = 3;
+            cp = (b0 - 224) * 4096;
+        } else if b0 >= 240 && b0 < 245 {
+            width = 4;
+            cp = (b0 - 240) * 262144;
+        } else {
+            return false;
+        }
+        if i + width > len(s) {
+            return false;
+        }
+        let mut j: int = 1;
+        while j < width {
+            let b: int = char_at(s, i + j);
+            if b < 128 || b >= 192 {
+                return false;
+            }
+            let mut shift: int = 1;
+            let mut k: int = j;
+            while k + 1 < width {
+                shift = shift * 64;
+                k = k + 1;
+            }
+            cp = cp + (b - 128) * shift;
+            j = j + 1;
+        }
+        if width == 2 && cp < 128 {
+            return false;
+        }
+        if width == 3 && cp < 2048 {
+            return false;
+        }
+        if width == 4 && (cp < 65536 || cp > 1114111) {
+            return false;
+        }
+        if cp >= 55296 && cp < 57344 {
+            return false;
+        }
+        i = i + width;
+    }
+    return true;
+}
+
+fn is_alpha(c: str) -> bool {
+    return c >= "a" && c <= "z" || c >= "A" && c <= "Z";
+}
+
+fn is_alnum(c: str) -> bool {
+    return is_alpha(c) || c >= "0" && c <= "9";
+}
+
+fn tokenize(text: str) -> Toks {
+    let mut t: Toks = Toks { kind: [], val: [], line: [], err: "" };
+    let mut i: int = 0;
+    let mut line: int = 1;
+    let n: int = len(text);
+    while i < n {
+        let c: str = substr(text, i, 1);
+        if c == "\n" {
+            line = line + 1;
+            i = i + 1;
+        } else if c == " " || c == "\t" || c == "\r" {
+            i = i + 1;
+        } else if substr(text, i, 2) == "//" {
+            while i < n && substr(text, i, 1) != "\n" {
+                i = i + 1;
+            }
+        } else if substr(text, i, 2) == "/*" {
+            let mut j: int = i + 2;
+            let mut found: bool = false;
+            while j + 1 < n {
+                if substr(text, j, 2) == "*/" {
+                    found = true;
+                    break;
+                }
+                j = j + 1;
+            }
+            if !found {
+                t.err = itoa(line) + ":0: unterminated " + "block comment in WIT file";
+                return t;
+            }
+            let mut k: int = i;
+            while k < j + 2 {
+                if substr(text, k, 1) == "\n" {
+                    line = line + 1;
+                }
+                k = k + 1;
+            }
+            i = j + 2;
+        } else if is_alpha(c) || c == "_" {
+            let mut j: int = i;
+            while j < n {
+                let d: str = substr(text, j, 1);
+                if is_alnum(d) || d == "_" || d == "-" {
+                    j = j + 1;
+                } else {
+                    break;
+                }
+            }
+            push(t.kind, "IDENT");
+            push(t.val, substr(text, i, j - i));
+            push(t.line, line);
+            i = j;
+        } else if substr(text, i, 2) == "->" {
+            push(t.kind, "ARROW");
+            push(t.val, "->");
+            push(t.line, line);
+            i = i + 2;
+        } else if c == ":" || c == ";" || c == "," || c == "(" || c == ")" || c == "<" || c == ">" || c == "{" || c == "}" {
+            push(t.kind, c);
+            push(t.val, c);
+            push(t.line, line);
+            i = i + 1;
+        } else {
+            t.err = itoa(line) + ":0: unexpected character " + py_repr_char(c) + " in WIT file";
+            return t;
+        }
+    }
+    push(t.kind, "EOF");
+    push(t.val, "");
+    push(t.line, line);
+    return t;
+}
+
+fn peek_kind(p: Parser) -> str {
+    return p.toks.kind[p.pos];
+}
+
+fn peek_val(p: Parser) -> str {
+    return p.toks.val[p.pos];
+}
+
+fn at_ident(p: Parser, value: str) -> bool {
+    return peek_kind(p) == "IDENT" && peek_val(p) == value;
+}
+
+fn expect(mut p: Parser, kind: str) -> Parser {
+    let got_kind: str = p.toks.kind[p.pos];
+    let got_val: str = p.toks.val[p.pos];
+    let got_line: int = p.toks.line[p.pos];
+    p.pos = p.pos + 1;
+    if got_kind != kind {
+        p.err = itoa(got_line) + ":0: expected " + py_repr(kind) + " in WIT file, got " + py_repr(got_val);
+    }
+    return p;
+}
+
+fn expect_ident(mut p: Parser, what: str) -> IdentRes {
+    let got_kind: str = p.toks.kind[p.pos];
+    let got_val: str = p.toks.val[p.pos];
+    let got_line: int = p.toks.line[p.pos];
+    p.pos = p.pos + 1;
+    if got_kind != "IDENT" {
+        p.err = itoa(got_line) + ":0: expected " + what + " in WIT file, got " + py_repr(got_val);
+        return IdentRes { p: p, value: "" };
+    }
+    return IdentRes { p: p, value: got_val };
+}
+
+fn is_prim(name: str) -> bool {
+    return name == "s64" || name == "f64" || name == "bool" || name == "string";
+}
+
+fn type_fail(mut p: Parser) -> TypeRes {
+    return TypeRes { p: p, name: "", repr: "", canon: "", bad: "" };
+}
+
+fn parse_type(mut p: Parser) -> TypeRes {
+    let first: IdentRes = expect_ident(p, "a type");
+    p = first.p;
+    if p.err != "" {
+        return type_fail(p);
+    }
+    let name: str = first.value;
+    if peek_kind(p) != "<" {
+        if is_prim(name) {
+            return TypeRes { p: p, name: name, repr: name, canon: name, bad: "" };
+        }
+        return TypeRes { p: p, name: name, repr: name, canon: "", bad: name };
+    }
+    p.pos = p.pos + 1;
+    let mut repr: str = name + "<";
+    let mut nargs: int = 0;
+    let mut arg_canon: str = "";
+    let mut arg_bad: str = "";
+    let mut arg: TypeRes = parse_type(p);
+    p = arg.p;
+    if p.err != "" {
+        return type_fail(p);
+    }
+    repr = repr + arg.repr;
+    arg_canon = arg.canon;
+    arg_bad = arg.bad;
+    nargs = nargs + 1;
+    while peek_kind(p) == "," {
+        p.pos = p.pos + 1;
+        arg = parse_type(p);
+        p = arg.p;
+        if p.err != "" {
+            return type_fail(p);
+        }
+        repr = repr + ", " + arg.repr;
+        nargs = nargs + 1;
+    }
+    p = expect(p, ">");
+    if p.err != "" {
+        return type_fail(p);
+    }
+    repr = repr + ">";
+    if name == "list" && nargs == 1 {
+        if arg_canon != "" {
+            return TypeRes { p: p, name: name, repr: repr, canon: "list<" + arg_canon + ">", bad: "" };
+        }
+        return TypeRes { p: p, name: name, repr: repr, canon: "", bad: arg_bad };
+    }
+    return TypeRes { p: p, name: name, repr: repr, canon: "", bad: repr };
+}
+
+fn func_fail(mut p: Parser) -> FuncRes {
+    return FuncRes { p: p, p_name: [], p_type_repr: [], p_type_canon: [], p_type_bad: [], has_ret: false, ret_repr: "", ret_canon: "", ret_bad: "" };
+}
+
+fn parse_func(mut p: Parser) -> FuncRes {
+    let kw: IdentRes = expect_ident(p, "func");
+    p = kw.p;
+    if p.err != "" {
+        return func_fail(p);
+    }
+    p = expect(p, "(");
+    if p.err != "" {
+        return func_fail(p);
+    }
+    let mut out: FuncRes = func_fail(p);
+    while peek_kind(p) != ")" {
+        let pname: IdentRes = expect_ident(p, "a parameter name");
+        p = pname.p;
+        if p.err != "" {
+            return func_fail(p);
+        }
+        p = expect(p, ":");
+        if p.err != "" {
+            return func_fail(p);
+        }
+        let ptype: TypeRes = parse_type(p);
+        p = ptype.p;
+        if p.err != "" {
+            return func_fail(p);
+        }
+        push(out.p_name, pname.value);
+        push(out.p_type_repr, ptype.repr);
+        push(out.p_type_canon, ptype.canon);
+        push(out.p_type_bad, ptype.bad);
+        if peek_kind(p) == "," {
+            p.pos = p.pos + 1;
+            if peek_kind(p) == ")" {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    p = expect(p, ")");
+    if p.err != "" {
+        return func_fail(p);
+    }
+    if peek_kind(p) == "ARROW" {
+        p.pos = p.pos + 1;
+        let ret: TypeRes = parse_type(p);
+        p = ret.p;
+        if p.err != "" {
+            return func_fail(p);
+        }
+        out.has_ret = true;
+        out.ret_repr = ret.repr;
+        out.ret_canon = ret.canon;
+        out.ret_bad = ret.bad;
+    }
+    out.p = p;
+    return out;
+}
+
+fn empty_world() -> World {
+    return World { name: "", err: "", fn_name: [], fn_kind: [], fn_pstart: [], fn_pcount: [], fn_has_ret: [], fn_ret_repr: [], fn_ret_canon: [], fn_ret_bad: [], p_name: [], p_type_repr: [], p_type_canon: [], p_type_bad: [] };
+}
+
+fn parse_world(text: str) -> World {
+    let mut w: World = empty_world();
+    let mut toks: Toks = tokenize(text);
+    if toks.err != "" {
+        w.err = toks.err;
+        return w;
+    }
+    let mut p: Parser = Parser { toks: toks, pos: 0, err: "" };
+    let mut have_world: bool = false;
+    while peek_kind(p) != "EOF" {
+        if at_ident(p, "package") {
+            p.pos = p.pos + 1;
+            let pkg: IdentRes = expect_ident(p, "a package name");
+            p = pkg.p;
+            if p.err != "" {
+                w.err = p.err;
+                return w;
+            }
+            if peek_kind(p) == ":" {
+                p.pos = p.pos + 1;
+                let pkg2: IdentRes = expect_ident(p, "a package name");
+                p = pkg2.p;
+                if p.err != "" {
+                    w.err = p.err;
+                    return w;
+                }
+            }
+            p = expect(p, ";");
+            if p.err != "" {
+                w.err = p.err;
+                return w;
+            }
+        } else if at_ident(p, "world") {
+            let wline: int = p.toks.line[p.pos];
+            p.pos = p.pos + 1;
+            if have_world {
+                w.err = itoa(wline) + ":0: only one " + "world is supported in a WIT file";
+                return w;
+            }
+            let wname: IdentRes = expect_ident(p, "a world name");
+            p = wname.p;
+            if p.err != "" {
+                w.err = p.err;
+                return w;
+            }
+            p = expect(p, "{");
+            if p.err != "" {
+                w.err = p.err;
+                return w;
+            }
+            while peek_kind(p) != "}" {
+                if peek_kind(p) == "EOF" {
+                    w.err = itoa(p.toks.line[p.pos]) + ":0: unterminated world in " + "WIT file";
+                    return w;
+                }
+                if at_ident(p, "export") || at_ident(p, "import") {
+                    let kind: str = peek_val(p);
+                    let kline: int = p.toks.line[p.pos];
+                    p.pos = p.pos + 1;
+                    let fname: IdentRes = expect_ident(p, "an export/import name");
+                    p = fname.p;
+                    if p.err != "" {
+                        w.err = p.err;
+                        return w;
+                    }
+                    p = expect(p, ":");
+                    if p.err != "" {
+                        w.err = p.err;
+                        return w;
+                    }
+                    if !at_ident(p, "func") {
+                        w.err = itoa(kline) + ":0: only func " + "exports/imports are " + "supported in WIT worlds; " + kind + " " + py_repr(fname.value) + " is not a func (interface " + "references are not " + "supported)";
+                        return w;
+                    }
+                    let fr: FuncRes = parse_func(p);
+                    p = fr.p;
+                    if p.err != "" {
+                        w.err = p.err;
+                        return w;
+                    }
+                    p = expect(p, ";");
+                    if p.err != "" {
+                        w.err = p.err;
+                        return w;
+                    }
+                    push(w.fn_name, fname.value);
+                    push(w.fn_kind, kind);
+                    push(w.fn_pstart, len(w.p_name));
+                    push(w.fn_pcount, len(fr.p_name));
+                    push(w.fn_has_ret, fr.has_ret);
+                    push(w.fn_ret_repr, fr.ret_repr);
+                    push(w.fn_ret_canon, fr.ret_canon);
+                    push(w.fn_ret_bad, fr.ret_bad);
+                    let mut pi: int = 0;
+                    while pi < len(fr.p_name) {
+                        push(w.p_name, fr.p_name[pi]);
+                        push(w.p_type_repr, fr.p_type_repr[pi]);
+                        push(w.p_type_canon, fr.p_type_canon[pi]);
+                        push(w.p_type_bad, fr.p_type_bad[pi]);
+                        pi = pi + 1;
+                    }
+                } else {
+                    let bad_val: str = peek_val(p);
+                    let bad_line: int = p.toks.line[p.pos];
+                    p.pos = p.pos + 1;
+                    w.err = itoa(bad_line) + ":0: unexpected " + py_repr(bad_val) + " in world; only " + "export/import func " + "declarations are supported";
+                    return w;
+                }
+            }
+            p = expect(p, "}");
+            if p.err != "" {
+                w.err = p.err;
+                return w;
+            }
+            w.name = wname.value;
+            have_world = true;
+        } else if at_ident(p, "interface") || at_ident(p, "type") || at_ident(p, "use") {
+            let bad_val: str = peek_val(p);
+            let bad_line: int = p.toks.line[p.pos];
+            p.pos = p.pos + 1;
+            w.err = itoa(bad_line) + ":0: " + bad_val + " declarations are not supported " + "in WIT files here; only package + " + "one world with func " + "exports/imports are";
+            return w;
+        } else {
+            let bad_val: str = peek_val(p);
+            let bad_line: int = p.toks.line[p.pos];
+            p.pos = p.pos + 1;
+            w.err = itoa(bad_line) + ":0: unexpected " + py_repr(bad_val) + " in WIT file";
+            return w;
+        }
+    }
+    if !have_world {
+        w.err = "no world declaration found in WIT file";
+        return w;
+    }
+    return w;
+}
+
+fn load_world(path: str) -> World {
+    let mut w: World = empty_world();
+    if is_dir(path) {
+        w.err = "[Errno 21] Is a directory: " + py_repr(path);
+        return w;
+    }
+    if !file_exists(path) {
+        w.err = "file not found: " + path;
+        return w;
+    }
+    let text: str = read_file(path);
+    if !valid_utf8(text) {
+        w.err = "invalid UTF-8 in " + path;
+        return w;
+    }
+    return parse_world(text);
+}
+
+fn json_escape(s: str) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        let b: int = char_at(s, i);
+        if c == "\"" {
+            out = out + "\\\"";
+        } else if c == "\\" {
+            out = out + "\\\\";
+        } else if b < 32 {
+            out = out + "\\u00" + hex2(b);
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn json_str(s: str) -> str {
+    return "\"" + json_escape(s) + "\"";
+}
+
+fn manifest_entries(w: World, kind: str) -> str {
+    let mut out: str = "[";
+    let mut first: bool = true;
+    let mut fi: int = 0;
+    while fi < len(w.fn_name) {
+        if w.fn_kind[fi] == kind {
+            if !first {
+                out = out + ", ";
+            }
+            first = false;
+            out = out + "{\"name\": " + json_str(w.fn_name[fi]) + ", \"params\": [";
+            let mut pi: int = 0;
+            while pi < w.fn_pcount[fi] {
+                if pi > 0 {
+                    out = out + ", ";
+                }
+                let idx: int = w.fn_pstart[fi] + pi;
+                out = out + "{\"name\": " + json_str(w.p_name[idx]) + ", \"type\": " + json_str(w.p_type_repr[idx]) + "}";
+                pi = pi + 1;
+            }
+            out = out + "], \"result\": ";
+            if w.fn_has_ret[fi] {
+                out = out + json_str(w.fn_ret_repr[fi]);
+            } else {
+                out = out + "null";
+            }
+            out = out + "}";
+        }
+        fi = fi + 1;
+    }
+    return out + "]";
+}
+
+fn do_manifest(path: str) -> int {
+    let w: World = load_world(path);
+    if w.err != "" {
+        eprintln("qasida: error: " + w.err);
+        return 1;
+    }
+    println("{\"schema_version\": \"1.0\", \"world\": " + json_str(w.name) + ", \"target_abi\": \"wasi-component-preview\", \"binary_component_encoding\": false, \"exports\": " + manifest_entries(w, "export") + ", \"imports\": " + manifest_entries(w, "import") + "}");
+    return 0;
+}
+
+fn forge_canon(t: str, fn_name: str) -> CanonRes {
+    if t == "int" {
+        return CanonRes { canon: "s64", err: "" };
+    }
+    if t == "float" {
+        return CanonRes { canon: "f64", err: "" };
+    }
+    if t == "bool" {
+        return CanonRes { canon: "bool", err: "" };
+    }
+    if t == "str" {
+        return CanonRes { canon: "string", err: "" };
+    }
+    if len(t) >= 2 && substr(t, 0, 1) == "[" && substr(t, len(t) - 1, 1) == "]" {
+        let inner: CanonRes = forge_canon(substr(t, 1, len(t) - 2), fn_name);
+        if inner.err != "" {
+            return inner;
+        }
+        return CanonRes { canon: "list<" + inner.canon + ">", err: "" };
+    }
+    return CanonRes { canon: "", err: "function " + py_repr(fn_name) + " uses type " + py_repr(t) + ", which has no WIT mapping " + "on the WASM backend" };
+}
+
+fn empty_prog() -> Prog {
+    return Prog { name: [], pstart: [], pcount: [], has_ret: [], ret_canon: [], p_canon: [], err: "" };
+}
+
+fn read_prog() -> Prog {
+    let mut prog: Prog = empty_prog();
+    while true {
+        let line: str = read_line();
+        if line == "" {
+            return prog;
+        }
+        let fields: [str] = split(line, "\t");
+        if len(fields) < 3 {
+            prog.err = "wit check: malformed program " + "function line: " + py_repr(line);
+            return prog;
+        }
+        let name: str = fields[0];
+        if fields[1] == "1" || name == "main" {
+            continue;
+        }
+        let mut canons: [str] = [];
+        let mut pi: int = 3;
+        while pi < len(fields) {
+            let pc: CanonRes = forge_canon(fields[pi], name);
+            if pc.err != "" {
+                prog.err = pc.err;
+                return prog;
+            }
+            push(canons, pc.canon);
+            pi = pi + 1;
+        }
+        let mut has_ret: bool = true;
+        let mut ret_canon: str = "";
+        if fields[2] == "void" {
+            has_ret = false;
+        } else {
+            let rc: CanonRes = forge_canon(fields[2], name);
+            if rc.err != "" {
+                prog.err = rc.err;
+                return prog;
+            }
+            ret_canon = rc.canon;
+        }
+        let mut at: int = -1;
+        let mut i: int = 0;
+        while i < len(prog.name) {
+            if prog.name[i] == name {
+                at = i;
+            }
+            i = i + 1;
+        }
+        let start: int = len(prog.p_canon);
+        let mut ci: int = 0;
+        while ci < len(canons) {
+            push(prog.p_canon, canons[ci]);
+            ci = ci + 1;
+        }
+        if at < 0 {
+            push(prog.name, name);
+            push(prog.pstart, start);
+            push(prog.pcount, len(canons));
+            push(prog.has_ret, has_ret);
+            push(prog.ret_canon, ret_canon);
+        } else {
+            prog.pstart[at] = start;
+            prog.pcount[at] = len(canons);
+            prog.has_ret[at] = has_ret;
+            prog.ret_canon[at] = ret_canon;
+        }
+    }
+    return prog;
+}
+
+fn find_prog(prog: Prog, name: str) -> int {
+    let mut i: int = 0;
+    while i < len(prog.name) {
+        if prog.name[i] == name {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn check_world(w: World, prog: Prog) -> str {
+    let mut fi: int = 0;
+    while fi < len(w.fn_name) {
+        if w.fn_kind[fi] == "export" {
+            let name: str = w.fn_name[fi];
+            let at: int = find_prog(prog, name);
+            if at < 0 {
+                return "world exports " + py_repr(name) + " but the program has no such " + "function";
+            }
+            if w.fn_pcount[fi] != prog.pcount[at] {
+                return "world export " + py_repr(name) + " declares " + itoa(w.fn_pcount[fi]) + " parameter(s) but the function takes " + itoa(prog.pcount[at]);
+            }
+            let mut pi: int = 0;
+            while pi < w.fn_pcount[fi] {
+                let idx: int = w.fn_pstart[fi] + pi;
+                if w.p_type_bad[idx] != "" {
+                    return "WIT type " + w.p_type_bad[idx] + " has no Qasida equivalent on " + "the WASM backend";
+                }
+                let want: str = prog.p_canon[prog.pstart[at] + pi];
+                if w.p_type_canon[idx] != want {
+                    return "world export " + py_repr(name) + " parameter " + itoa(pi + 1) + ": WIT type " + w.p_type_canon[idx] + " but the function takes " + want;
+                }
+                pi = pi + 1;
+            }
+            if !w.fn_has_ret[fi] {
+                if prog.has_ret[at] {
+                    return "world export " + py_repr(name) + " returns nothing but the " + "function returns " + prog.ret_canon[at];
+                }
+            } else {
+                if w.fn_ret_bad[fi] != "" {
+                    return "WIT type " + w.fn_ret_bad[fi] + " has no Qasida equivalent on " + "the WASM backend";
+                }
+                if !prog.has_ret[at] {
+                    return "world export " + py_repr(name) + " returns " + w.fn_ret_canon[fi] + " but the function returns nothing";
+                }
+                if w.fn_ret_canon[fi] != prog.ret_canon[at] {
+                    return "world export " + py_repr(name) + " returns " + w.fn_ret_canon[fi] + " but the function returns " + prog.ret_canon[at];
+                }
+            }
+        }
+        fi = fi + 1;
+    }
+    let mut i: int = 0;
+    while i < len(prog.name) {
+        let mut declared: bool = false;
+        let mut ei: int = 0;
+        while ei < len(w.fn_name) {
+            if w.fn_kind[ei] == "export" && w.fn_name[ei] == prog.name[i] {
+                declared = true;
+            }
+            ei = ei + 1;
+        }
+        if !declared {
+            return "function " + py_repr(prog.name[i]) + " is not declared in the world's exports " + "(add it to the world or remove it from the program)";
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn do_check(path: str) -> int {
+    let w: World = load_world(path);
+    if w.err != "" {
+        eprintln("qasida: error: " + w.err);
+        return 1;
+    }
+    let mut imports: str = "";
+    let mut fi: int = 0;
+    while fi < len(w.fn_name) {
+        if w.fn_kind[fi] == "import" {
+            if imports != "" {
+                imports = imports + ", ";
+            }
+            imports = imports + w.fn_name[fi];
+        }
+        fi = fi + 1;
+    }
+    if imports != "" {
+        eprintln("qasida: error: WIT imports are not " + "supported: the WASM backend emits a " + "self-contained module with no imports " + "(world imports: " + imports + ")");
+        return 1;
+    }
+    let prog: Prog = read_prog();
+    if prog.err != "" {
+        eprintln("qasida: error: " + prog.err);
+        return 1;
+    }
+    let err: str = check_world(w, prog);
+    if err != "" {
+        eprintln("qasida: error: " + err);
+        return 1;
+    }
+    return 0;
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) == 2 && argv[0] == "manifest" {
+        return do_manifest(argv[1]);
+    }
+    if len(argv) == 2 && argv[0] == "check" {
+        return do_check(argv[1]);
+    }
+    eprintln("qasida: wit needs manifest FILE.wit " + "or check FILE.wit");
+    return 1;
+}
