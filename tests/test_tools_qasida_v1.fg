@@ -275,7 +275,7 @@ fn test_tools_qasida_v1() -> bool {
         + "                        keep every generated program here\n"
         + "  --compare-hosted      also compare hosted vs Python run output (differential\n"
         + "                        oracle; Python is the reference)\n"
-        + "|MTSEP|4c402bfad47e0aa9d7ea52ab1dac64b2a4beacbf77cd73a8221d54a7e249a539|MTSEP|template fn identity<T> -> 2 instantiation(s)\n"
+        + "|MTSEP|e42fd2ab0fd958a5c3c9cf2511fc9d397d2b5ea98dfb73d648db946e0a223602|MTSEP|template fn identity<T> -> 2 instantiation(s)\n"
         + "  identity_int(x: int) -> int\n"
         + "  identity_str(x: str) -> str\n"
         + "template fn first<T> -> 1 instantiation(s)\n"
