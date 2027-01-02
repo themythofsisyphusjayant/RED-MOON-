@@ -48,6 +48,7 @@ fn check(name: str, cond: bool, detail: str) -> int {
         return 0;
     }
     println("FAIL " + name + ": " + detail);
+    eprintln("FAIL " + name + ": " + detail);
     return 1;
 }
 
