@@ -200,7 +200,8 @@ def main(argv=None):
     p.add_argument("code", help="compiler error code, e.g. E201")
     # Blood steal (26 Dec 2026): one-screen guide + machine-readable
     # stdlib signatures, agent-first like `blood guide` / signature
-    # files. Python-only in v1 (hosted deferred, see dispatch.py).
+    # files. Both are implemented in Qasida
+    # (tools_qasida/guide.fg, signatures.fg).
     sub.add_parser("guide", help="print the language rules on one screen")
     p = sub.add_parser("signatures",
                        help="machine-readable stdlib signatures (JSON)")
@@ -558,29 +559,30 @@ def _cmd_guide(args):
 
 
 def _cmd_signatures(args):
-    from forge_lang.signatures import (
-        all_signatures,
-        module_signatures,
-        resolve_module,
-        stdlib_modules,
-    )
-    if args.list:
-        print(json.dumps({"modules": stdlib_modules()}, indent=1))
-        return 0
-    if args.all:
-        print(json.dumps(all_signatures(), indent=1, sort_keys=True))
-        return 0
-    if not args.module:
-        print("qasida: signatures needs a module name, --all, or --list",
-              file=sys.stderr)
-        return 2
-    path = resolve_module(args.module)
-    if path is None:
-        print(f"qasida: no stdlib module or file named {args.module}",
-              file=sys.stderr)
+    # The implementation is Qasida
+    # (tools_qasida/signatures.fg); this handler only
+    # forwards the stdlib path, the working directory,
+    # and the parsed flags through the shared bootstrap
+    # launcher, as guide/lint/daemon/replay/seal/
+    # modelcheck/releasekit do. The old
+    # forge_lang/signatures.py is deleted (forge_lang
+    # Qasida migration slice 5).
+    from forge_lang.bootstrap_launcher import STDLIB, cached_binary, raise_stack
+    try:
+        binary = cached_binary("signatures")
+    except OSError as e:
+        print(f"qasida signatures: {e}", file=sys.stderr)
         return 1
-    print(json.dumps(module_signatures(path), indent=1, sort_keys=True))
-    return 0
+    cmd = [binary, "--stdlib", STDLIB,
+           "--cwd", os.getcwd()]
+    if args.list:
+        cmd.append("--list")
+    if args.all:
+        cmd.append("--all")
+    if args.module is not None:
+        cmd += ["--module", args.module]
+    raise_stack()
+    return subprocess.run(cmd, check=False).returncode
 
 
 def _run_releasekit(argv):

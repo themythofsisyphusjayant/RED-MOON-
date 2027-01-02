@@ -1,0 +1,2684 @@
+struct Parser {
+    src: str;
+    pos: int;
+    kind: int;
+    text: str;
+    tok_pos: int;
+    err: str;
+    result: str;
+    aux: str;
+    count: int;
+    expr_prec: int;
+}
+
+struct Module {
+    name: str;
+    err: str;
+    imports: [str];
+    functions: [str];
+    s_sig: [str];
+    s_obj: [str];
+    e_sig: [str];
+    e_obj: [str];
+    t_sig: [str];
+    t_obj: [str];
+    i_sig: [str];
+    i_obj: [str];
+    a_sig: [str];
+    a_obj: [str];
+    n_sig: [str];
+    n_obj: [str];
+}
+
+fn sg_itoa(n: int) -> str {
+    if n == 0 {
+        return "0";
+    }
+    let mut neg: bool = false;
+    let mut v: int = n;
+    if v < 0 {
+        neg = true;
+        v = 0 - v;
+    }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg {
+        return "-" + out;
+    }
+    return out;
+}
+
+fn sg_join_path(base: str, rel: str) -> str {
+    if starts_with(rel, "/") {
+        return rel;
+    }
+    if base == "" {
+        return rel;
+    }
+    if ends_with(base, "/") {
+        return base + rel;
+    }
+    return base + "/" + rel;
+}
+
+fn sg_basename(path: str) -> str {
+    let mut i: int = len(path) - 1;
+    while i >= 0 {
+        if substr(path, i, 1) == "/" {
+            return substr(path, i + 1, len(path) - i - 1);
+        }
+        i = i - 1;
+    }
+    return path;
+}
+
+fn sg_spaces(n: int) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < n {
+        out = out + " ";
+        i = i + 1;
+    }
+    return out;
+}
+
+fn sg_shift(s: str, n: int) -> str {
+    if n == 0 {
+        return s;
+    }
+    let pad: str = sg_spaces(n);
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let c: str = substr(s, i, 1);
+        out = out + c;
+        if c == "\n" && i + 1 < len(s) {
+            out = out + pad;
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn sg_hex4(v: int) -> str {
+    let digits: str = "0123456789abcdef";
+    return substr(digits, v / 4096 % 16, 1) + substr(digits, v / 256 % 16, 1) + substr(digits, v / 16 % 16, 1) + substr(digits, v % 16, 1);
+}
+
+fn sg_json_str(s: str) -> str {
+    let mut out: str = "\"";
+    let mut i: int = 0;
+    while i < len(s) {
+        let b0: int = char_at(s, i);
+        let mut cp: int = b0;
+        let mut width: int = 1;
+        if b0 >= 194 && b0 < 224 && i + 1 < len(s) {
+            cp = (b0 - 192) * 64 + char_at(s, i + 1) - 128;
+            width = 2;
+        } else if b0 >= 224 && b0 < 240 && i + 2 < len(s) {
+            cp = (b0 - 224) * 4096 + (char_at(s, i + 1) - 128) * 64 + char_at(s, i + 2) - 128;
+            width = 3;
+        } else if b0 >= 240 && b0 < 245 && i + 3 < len(s) {
+            cp = (b0 - 240) * 262144 + (char_at(s, i + 1) - 128) * 4096 + (char_at(s, i + 2) - 128) * 64 + char_at(s, i + 3) - 128;
+            width = 4;
+        }
+        if cp == 34 {
+            out = out + "\\\"";
+        } else if cp == 92 {
+            out = out + "\\\\";
+        } else if cp == 10 {
+            out = out + "\\n";
+        } else if cp == 13 {
+            out = out + "\\r";
+        } else if cp == 9 {
+            out = out + "\\t";
+        } else if cp == 8 {
+            out = out + "\\b";
+        } else if cp == 12 {
+            out = out + "\\f";
+        } else if cp < 32 || cp == 127 {
+            out = out + "\\u" + sg_hex4(cp);
+        } else if cp < 128 {
+            out = out + substr(s, i, 1);
+        } else if cp < 65536 {
+            out = out + "\\u" + sg_hex4(cp);
+        } else {
+            let v: int = cp - 65536;
+            out = out + "\\u" + sg_hex4(55296 + v / 1024) + "\\u" + sg_hex4(56320 + v % 1024);
+        }
+        i = i + width;
+    }
+    return out + "\"";
+}
+
+fn sg_json_array(xs: [str], base: int) -> str {
+    if len(xs) == 0 {
+        return "[]";
+    }
+    let mut out: str = "[\n";
+    let mut i: int = 0;
+    while i < len(xs) {
+        out = out + sg_spaces(base + 1) + sg_json_str(xs[i]);
+        if i + 1 < len(xs) {
+            out = out + ",";
+        }
+        out = out + "\n";
+        i = i + 1;
+    }
+    return out + sg_spaces(base) + "]";
+}
+
+fn sg_sort_strs(mut xs0: [str]) -> [str] {
+    let xs: [str] = xs0;
+    if len(xs) <= 1 {
+        return xs;
+    }
+    let mid: int = len(xs) / 2;
+    let mut left: [str] = [];
+    let mut right: [str] = [];
+    let mut i: int = 0;
+    while i < len(xs) {
+        if i < mid {
+            push(left, xs[i]);
+        } else {
+            push(right, xs[i]);
+        }
+        i = i + 1;
+    }
+    left = sg_sort_strs(left);
+    right = sg_sort_strs(right);
+    let mut out: [str] = [];
+    let mut a: int = 0;
+    let mut b: int = 0;
+    while a < len(left) && b < len(right) {
+        if str_compare(left[a], right[b]) <= 0 {
+            push(out, left[a]);
+            a = a + 1;
+        } else {
+            push(out, right[b]);
+            b = b + 1;
+        }
+    }
+    while a < len(left) {
+        push(out, left[a]);
+        a = a + 1;
+    }
+    while b < len(right) {
+        push(out, right[b]);
+        b = b + 1;
+    }
+    return out;
+}
+
+fn sg_sort_idx(keys: [str]) -> [int] {
+    let mut idx: [int] = [];
+    let mut i: int = 0;
+    while i < len(keys) {
+        push(idx, i);
+        i = i + 1;
+    }
+    if len(idx) <= 1 {
+        return idx;
+    }
+    let mid: int = len(idx) / 2;
+    let mut lk: [str] = [];
+    let mut rk: [str] = [];
+    i = 0;
+    while i < mid {
+        push(lk, keys[i]);
+        i = i + 1;
+    }
+    while i < len(keys) {
+        push(rk, keys[i]);
+        i = i + 1;
+    }
+    let li: [int] = sg_sort_idx(lk);
+    let ri: [int] = sg_sort_idx(rk);
+    let mut out: [int] = [];
+    let mut a: int = 0;
+    let mut b: int = 0;
+    while a < len(li) && b < len(ri) {
+        if str_compare(lk[li[a]], rk[ri[b]]) <= 0 {
+            push(out, li[a]);
+            a = a + 1;
+        } else {
+            push(out, mid + ri[b]);
+            b = b + 1;
+        }
+    }
+    while a < len(li) {
+        push(out, li[a]);
+        a = a + 1;
+    }
+    while b < len(ri) {
+        push(out, mid + ri[b]);
+        b = b + 1;
+    }
+    return out;
+}
+
+fn sg_dec_mul_add(dec: str, mul: int, add: int) -> str {
+    let mut carry: int = add;
+    let mut out: str = "";
+    let mut i: int = len(dec) - 1;
+    while i >= 0 {
+        let v: int = (char_at(dec, i) - 48) * mul + carry;
+        out = substr("0123456789", v % 10, 1) + out;
+        carry = v / 10;
+        i = i - 1;
+    }
+    while carry > 0 {
+        out = substr("0123456789", carry % 10, 1) + out;
+        carry = carry / 10;
+    }
+    let mut j: int = 0;
+    while j + 1 < len(out) && substr(out, j, 1) == "0" {
+        j = j + 1;
+    }
+    return substr(out, j, len(out) - j);
+}
+
+fn sg_digit_val(c: str) -> int {
+    if c >= "0" && c <= "9" {
+        return char_at(c, 0) - 48;
+    }
+    if c >= "a" && c <= "f" {
+        return char_at(c, 0) - 87;
+    }
+    if c >= "A" && c <= "F" {
+        return char_at(c, 0) - 55;
+    }
+    return 0;
+}
+
+fn sg_int_render(text: str) -> str {
+    let mut base: int = 10;
+    let mut digits: str = text;
+    if starts_with(text, "0x") || starts_with(text, "0X") {
+        base = 16;
+        digits = substr(text, 2, len(text) - 2);
+    } else if starts_with(text, "0b") || starts_with(text, "0B") {
+        base = 2;
+        digits = substr(text, 2, len(text) - 2);
+    } else if starts_with(text, "0o") || starts_with(text, "0O") {
+        base = 8;
+        digits = substr(text, 2, len(text) - 2);
+    }
+    let mut dec: str = "0";
+    let mut i: int = 0;
+    while i < len(digits) {
+        let c: str = substr(digits, i, 1);
+        if c != "_" {
+            dec = sg_dec_mul_add(dec, base, sg_digit_val(c));
+        }
+        i = i + 1;
+    }
+    return dec;
+}
+
+fn sg_float_render(text: str) -> str {
+    let mut mant: str = text;
+    let mut exp10: int = 0;
+    let mut i: int = 0;
+    while i < len(text) {
+        let c: str = substr(text, i, 1);
+        if c == "e" || c == "E" {
+            mant = substr(text, 0, i);
+            let es: str = substr(text, i + 1, len(text) - i - 1);
+            let mut neg: bool = false;
+            let mut j: int = 0;
+            if starts_with(es, "-") {
+                neg = true;
+                j = 1;
+            } else if starts_with(es, "+") {
+                j = 1;
+            }
+            let mut v: int = 0;
+            while j < len(es) {
+                v = v * 10 + char_at(es, j) - 48;
+                j = j + 1;
+            }
+            if neg {
+                v = 0 - v;
+            }
+            exp10 = v;
+            i = len(text);
+        } else {
+            i = i + 1;
+        }
+    }
+    let mut digits: str = "";
+    let mut frac: int = 0;
+    let mut seen_dot: bool = false;
+    i = 0;
+    while i < len(mant) {
+        let c: str = substr(mant, i, 1);
+        if c == "." {
+            seen_dot = true;
+        } else if c != "_" {
+            digits = digits + c;
+            if seen_dot {
+                frac = frac + 1;
+            }
+        }
+        i = i + 1;
+    }
+    exp10 = exp10 - frac;
+    let mut a: int = 0;
+    while a < len(digits) && substr(digits, a, 1) == "0" {
+        a = a + 1;
+    }
+    digits = substr(digits, a, len(digits) - a);
+    if digits == "" {
+        return "0.0";
+    }
+    let mut b: int = len(digits);
+    while b > 1 && substr(digits, b - 1, 1) == "0" {
+        b = b - 1;
+        exp10 = exp10 + 1;
+    }
+    digits = substr(digits, 0, b);
+    let point: int = len(digits) + exp10;
+    if point <= -4 || point > 16 {
+        let mut out: str = substr(digits, 0, 1);
+        if len(digits) > 1 {
+            out = out + "." + substr(digits, 1, len(digits) - 1);
+        }
+        let mut e: int = point - 1;
+        out = out + "e";
+        if e < 0 {
+            out = out + "-";
+            e = 0 - e;
+        } else {
+            out = out + "+";
+        }
+        if e < 10 {
+            out = out + "0";
+        }
+        return out + sg_itoa(e);
+    }
+    if point <= 0 {
+        let mut out: str = "0.";
+        let mut z: int = 0;
+        while z < 0 - point {
+            out = out + "0";
+            z = z + 1;
+        }
+        return out + digits;
+    }
+    if point >= len(digits) {
+        let mut out: str = digits;
+        let mut z: int = len(digits);
+        while z < point {
+            out = out + "0";
+            z = z + 1;
+        }
+        return out + ".0";
+    }
+    return substr(digits, 0, point) + "." + substr(digits, point, len(digits) - point);
+}
+
+fn sg_escape_str(value: str) -> str {
+    let mut out: str = "\"";
+    let mut i: int = 0;
+    while i < len(value) {
+        let c: str = substr(value, i, 1);
+        if c == "\n" {
+            out = out + "\\n";
+        } else if c == "\t" {
+            out = out + "\\t";
+        } else if c == "\r" {
+            out = out + "\\r";
+        } else if c == "\\" && i + 1 < len(value) && substr(value, i + 1, 1) == "0" {
+            out = out + "\\0";
+            i = i + 1;
+        } else if c == "\\" {
+            out = out + "\\\\";
+        } else if c == "\"" {
+            out = out + "\\\"";
+        } else if char_at(value, i) == 0 {
+            out = out + "\\0";
+        } else {
+            out = out + c;
+        }
+        i = i + 1;
+    }
+    return out + "\"";
+}
+
+fn sg_is_word_byte(b: int) -> bool {
+    return b >= 97 && b <= 122 || b >= 65 && b <= 90 || b >= 48 && b <= 57 || b == 95 || b >= 128;
+}
+
+fn sg_is_digit_byte(b: int) -> bool {
+    return b >= 48 && b <= 57;
+}
+
+fn sg_err_at(mut p0: Parser, at: int, msg: str) -> Parser {
+    let mut p: Parser = p0;
+    if p.err != "" {
+        return p;
+    }
+    let mut line: int = 1;
+    let mut line_start: int = 0;
+    let mut i: int = 0;
+    while i < at && i < len(p.src) {
+        if char_at(p.src, i) == 10 {
+            line = line + 1;
+            line_start = i + 1;
+        }
+        i = i + 1;
+    }
+    p.err = sg_itoa(line) + ":" + sg_itoa(at - line_start + 1) + ": " + msg;
+    return p;
+}
+
+fn sg_fail(mut p0: Parser, msg: str) -> Parser {
+    let at: int = p0.tok_pos;
+    return sg_err_at(p0, at, msg);
+}
+
+fn sg_describe(p: Parser) -> str {
+    if p.kind == 0 {
+        return "end of file";
+    }
+    if p.kind == 2 {
+        return sg_int_render(p.text);
+    }
+    if p.kind == 3 {
+        return sg_float_render(p.text);
+    }
+    if p.kind == 4 {
+        let mut out: str = "'";
+        let mut i: int = 0;
+        while i < len(p.text) {
+            let c: str = substr(p.text, i, 1);
+            if c == "'" {
+                out = out + "\\'";
+            } else if c == "\\" {
+                out = out + "\\\\";
+            } else if c == "\n" {
+                out = out + "\\n";
+            } else if c == "\t" {
+                out = out + "\\t";
+            } else if c == "\r" {
+                out = out + "\\r";
+            } else {
+                out = out + c;
+            }
+            i = i + 1;
+        }
+        return out + "'";
+    }
+    return "'" + p.text + "'";
+}
+
+fn sg_next(mut p0: Parser) -> Parser {
+    let mut p: Parser = p0;
+    if p.err != "" {
+        return p;
+    }
+    let src: str = p.src;
+    let n: int = len(src);
+    let mut i: int = p.pos;
+    let mut scanning: bool = true;
+    while scanning {
+        scanning = false;
+        while i < n {
+            let b: int = char_at(src, i);
+            if b == 32 || b == 9 || b == 13 || b == 10 {
+                i = i + 1;
+            } else {
+                break;
+            }
+        }
+        if i + 1 < n && char_at(src, i) == 47 && char_at(src, i + 1) == 47 {
+            while i < n && char_at(src, i) != 10 {
+                i = i + 1;
+            }
+            scanning = true;
+        } else if i + 1 < n && char_at(src, i) == 47 && char_at(src, i + 1) == 42 {
+            let start: int = i;
+            i = i + 2;
+            let mut closed: bool = false;
+            while i + 1 < n {
+                if char_at(src, i) == 42 && char_at(src, i + 1) == 47 {
+                    i = i + 2;
+                    closed = true;
+                    break;
+                }
+                i = i + 1;
+            }
+            if !closed {
+                p.pos = n;
+                p.kind = 0;
+                p.text = "";
+                p.tok_pos = start;
+                return sg_err_at(p, start, "unterminated block comment");
+            }
+            scanning = true;
+        }
+    }
+    p.tok_pos = i;
+    if i >= n {
+        p.pos = n;
+        p.kind = 0;
+        p.text = "";
+        return p;
+    }
+    let b: int = char_at(src, i);
+    if b >= 97 && b <= 122 || b >= 65 && b <= 90 || b == 95 || b >= 128 {
+        let mut j: int = i;
+        while j < n && sg_is_word_byte(char_at(src, j)) {
+            j = j + 1;
+        }
+        p.kind = 1;
+        p.text = substr(src, i, j - i);
+        p.pos = j;
+        return p;
+    }
+    if sg_is_digit_byte(b) {
+        let mut j: int = i;
+        let mut is_float: bool = false;
+        if b == 48 && j + 1 < n && (char_at(src, j + 1) == 120 || char_at(src, j + 1) == 88 || char_at(src, j + 1) == 98 || char_at(src, j + 1) == 66 || char_at(src, j + 1) == 111 || char_at(src, j + 1) == 79) {
+            j = j + 2;
+            while j < n && sg_is_word_byte(char_at(src, j)) {
+                j = j + 1;
+            }
+        } else {
+            while j < n && (sg_is_digit_byte(char_at(src, j)) || char_at(src, j) == 95) {
+                j = j + 1;
+            }
+            if j + 1 < n && char_at(src, j) == 46 && sg_is_digit_byte(char_at(src, j + 1)) {
+                is_float = true;
+                j = j + 1;
+                while j < n && sg_is_digit_byte(char_at(src, j)) {
+                    j = j + 1;
+                }
+            }
+            if j < n && (char_at(src, j) == 101 || char_at(src, j) == 69) {
+                let mut k: int = j + 1;
+                if k < n && (char_at(src, k) == 43 || char_at(src, k) == 45) {
+                    k = k + 1;
+                }
+                if k < n && sg_is_digit_byte(char_at(src, k)) {
+                    is_float = true;
+                    j = k;
+                    while j < n && sg_is_digit_byte(char_at(src, j)) {
+                        j = j + 1;
+                    }
+                }
+            }
+        }
+        if is_float {
+            p.kind = 3;
+        } else {
+            p.kind = 2;
+        }
+        p.text = substr(src, i, j - i);
+        p.pos = j;
+        return p;
+    }
+    if b == 34 {
+        let mut j: int = i + 1;
+        let mut out: str = "";
+        let mut closed: bool = false;
+        while j < n {
+            let c: int = char_at(src, j);
+            if c == 34 {
+                j = j + 1;
+                closed = true;
+                break;
+            }
+            if c == 10 {
+                break;
+            }
+            if c == 92 {
+                if j + 1 >= n {
+                    break;
+                }
+                let e: int = char_at(src, j + 1);
+                if e == 110 {
+                    out = out + "\n";
+                } else if e == 116 {
+                    out = out + "\t";
+                } else if e == 114 {
+                    out = out + "\r";
+                } else if e == 92 {
+                    out = out + "\\";
+                } else if e == 34 {
+                    out = out + "\"";
+                } else if e == 48 {
+                    out = out + "\\0";
+                } else {
+                    p.pos = j;
+                    p.kind = 0;
+                    p.text = "";
+                    return sg_err_at(p, j, "unknown escape \\" + substr(src, j + 1, 1));
+                }
+                j = j + 2;
+                continue;
+            }
+            out = out + substr(src, j, 1);
+            j = j + 1;
+        }
+        if !closed {
+            p.pos = j;
+            p.kind = 0;
+            p.text = "";
+            return sg_err_at(p, i, "unterminated string literal");
+        }
+        p.kind = 4;
+        p.text = out;
+        p.pos = j;
+        return p;
+    }
+    if i + 1 < n {
+        let two: str = substr(src, i, 2);
+        let ops: [str] = ["==", "!=", "<=", ">=", "&&", "||", "->", "=>", "<<", ">>", "..", ":=", "+=", "-=", "*=", "/=", "%="];
+        let mut oi: int = 0;
+        while oi < len(ops) {
+            if two == ops[oi] {
+                p.kind = 5;
+                p.text = two;
+                p.pos = i + 2;
+                return p;
+            }
+            oi = oi + 1;
+        }
+    }
+    let one: str = substr(src, i, 1);
+    let singles: str = "+-*/%<>=!;,:(){}[].?&|^~@";
+    let mut si: int = 0;
+    let mut found: bool = false;
+    while si < len(singles) {
+        if substr(singles, si, 1) == one {
+            found = true;
+        }
+        si = si + 1;
+    }
+    if found {
+        p.kind = 5;
+        p.text = one;
+        p.pos = i + 1;
+        return p;
+    }
+    p.pos = i + 1;
+    p.kind = 0;
+    p.text = "";
+    return sg_err_at(p, i, "unexpected character '" + one + "'");
+}
+
+fn sg_at_op(p: Parser, v: str) -> bool {
+    return p.kind == 5 && p.text == v;
+}
+
+fn sg_at_word(p: Parser, v: str) -> bool {
+    return p.kind == 1 && p.text == v;
+}
+
+fn sg_is_keyword(w: str) -> bool {
+    let kws: [str] = ["fn", "let", "mut", "if", "else", "while", "for", "in", "return", "true", "false", "import", "as", "struct", "enum", "match", "spawn", "extern", "break", "continue", "trait", "impl", "type", "newtype", "opaque", "readonly", "defer", "yield", "requires", "ensures", "invariant", "effect", "assurance", "capabilities"];
+    let mut i: int = 0;
+    while i < len(kws) {
+        if w == kws[i] {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn sg_expect_op(mut p0: Parser, v: str) -> Parser {
+    let mut p: Parser = p0;
+    if p.err != "" {
+        return p;
+    }
+    if !sg_at_op(p, v) {
+        return sg_fail(p, "expected '" + v + "', got " + sg_describe(p));
+    }
+    return sg_next(p);
+}
+
+fn sg_expect_name(mut p0: Parser) -> Parser {
+    let mut p: Parser = p0;
+    if p.err != "" {
+        return p;
+    }
+    if p.kind != 1 || sg_is_keyword(p.text) {
+        return sg_fail(p, "expected a name, got " + sg_describe(p));
+    }
+    p.result = p.text;
+    return sg_next(p);
+}
+
+fn sg_peek_text(p: Parser) -> str {
+    let q: Parser = sg_next(p);
+    if q.err != "" {
+        return "";
+    }
+    return q.text;
+}
+
+fn sg_peek_kind(p: Parser) -> int {
+    let q: Parser = sg_next(p);
+    if q.err != "" {
+        return 0;
+    }
+    return q.kind;
+}
+
+fn sg_peek2_text(p: Parser) -> str {
+    let q: Parser = sg_next(p);
+    if q.err != "" {
+        return "";
+    }
+    let r: Parser = sg_next(q);
+    if r.err != "" {
+        return "";
+    }
+    return r.text;
+}
+
+fn sg_skip_body(mut p0: Parser) -> Parser {
+    let mut p: Parser = p0;
+    if p.err != "" {
+        return p;
+    }
+    if !sg_at_op(p, "{") {
+        return sg_fail(p, "expected '{', got " + sg_describe(p));
+    }
+    let src: str = p.src;
+    let n: int = len(src);
+    let mut i: int = p.pos;
+    let mut depth: int = 1;
+    while i < n && depth > 0 {
+        let b: int = char_at(src, i);
+        if b == 34 {
+            i = i + 1;
+            while i < n {
+                let c: int = char_at(src, i);
+                if c == 92 {
+                    i = i + 2;
+                    continue;
+                }
+                if c == 34 || c == 10 {
+                    break;
+                }
+                i = i + 1;
+            }
+            i = i + 1;
+            continue;
+        }
+        if b == 47 && i + 1 < n && char_at(src, i + 1) == 47 {
+            while i < n && char_at(src, i) != 10 {
+                i = i + 1;
+            }
+            continue;
+        }
+        if b == 47 && i + 1 < n && char_at(src, i + 1) == 42 {
+            i = i + 2;
+            while i + 1 < n && !(char_at(src, i) == 42 && char_at(src, i + 1) == 47) {
+                i = i + 1;
+            }
+            i = i + 2;
+            continue;
+        }
+        if b == 123 {
+            depth = depth + 1;
+        }
+        if b == 125 {
+            depth = depth - 1;
+        }
+        i = i + 1;
+    }
+    if depth > 0 {
+        p.pos = n;
+        p.kind = 0;
+        p.text = "";
+        return sg_fail(p, "unterminated block");
+    }
+    p.pos = i;
+    return sg_next(p);
+}
+
+fn sg_skip_to_semi(mut p0: Parser) -> Parser {
+    let mut p: Parser = p0;
+    let mut depth: int = 0;
+    while p.err == "" && p.kind != 0 {
+        if depth == 0 && sg_at_op(p, ";") {
+            return sg_next(p);
+        }
+        if sg_at_op(p, "(") || sg_at_op(p, "[") || sg_at_op(p, "{") {
+            depth = depth + 1;
+        }
+        if sg_at_op(p, ")") || sg_at_op(p, "]") || sg_at_op(p, "}") {
+            depth = depth - 1;
+        }
+        p = sg_next(p);
+    }
+    if p.err == "" {
+        return sg_fail(p, "expected ';', got " + sg_describe(p));
+    }
+    return p;
+}
+
+fn sg_canonical_set(names: [str], order: [str]) -> str {
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(order) {
+        let mut j: int = 0;
+        let mut present: bool = false;
+        while j < len(names) {
+            if names[j] == order[i] {
+                present = true;
+            }
+            j = j + 1;
+        }
+        if present {
+            if out != "" {
+                out = out + ", ";
+            }
+            out = out + order[i];
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn sg_parse_brace_set(mut p0: Parser) -> Parser {
+    let mut p: Parser = p0;
+    p = sg_expect_op(p, "{");
+    let mut names: [str] = [];
+    if sg_at_op(p, "}") {
+        p = sg_next(p);
+        p.result = "";
+        p.count = 0;
+        return p;
+    }
+    while p.err == "" {
+        p = sg_expect_name(p);
+        if p.err != "" {
+            return p;
+        }
+        push(names, p.result);
+        if sg_at_op(p, ",") {
+            p = sg_next(p);
+            if sg_at_op(p, "}") {
+                break;
+            }
+            continue;
+        }
+        break;
+    }
+    p = sg_expect_op(p, "}");
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(names) {
+        if i > 0 {
+            out = out + "\n";
+        }
+        out = out + names[i];
+        i = i + 1;
+    }
+    p.result = out;
+    p.count = len(names);
+    return p;
+}
+
+fn sg_split_lines(s: str) -> [str] {
+    if s == "" {
+        let empty: [str] = [];
+        return empty;
+    }
+    return split(s, "\n");
+}
+
+fn sg_parse_fn_row(mut p0: Parser) -> Parser {
+    let mut p: Parser = p0;
+    if sg_at_word(p, "row") && sg_peek_kind(p) == 1 {
+        p = sg_next(p);
+        p = sg_expect_name(p);
+        if p.err != "" {
+            return p;
+        }
+        p.result = " row " + p.result;
+        return p;
+    }
+    let mut row: str = "";
+    if sg_at_word(p, "capabilities") && sg_peek_text(p) == "{" {
+        p = sg_next(p);
+        p = sg_parse_brace_set(p);
+        if p.err != "" {
+            return p;
+        }
+        let caps: str = sg_canonical_set(sg_split_lines(p.result), ["clock", "console", "file", "machine", "net", "process"]);
+        if caps == "" {
+            row = row + " capabilities {}";
+        } else {
+            row = row + " capabilities { " + caps + " }";
+        }
+    }
+    if sg_at_word(p, "needs") && sg_peek_text(p) == "{" {
+        p = sg_next(p);
+        p = sg_parse_brace_set(p);
+        if p.err != "" {
+            return p;
+        }
+        let raw: [str] = sg_split_lines(p.result);
+        let mut norm: [str] = [];
+        let mut i: int = 0;
+        while i < len(raw) {
+            let v: str = raw[i];
+            if v == "Fs" || v == "FS" {
+                push(norm, "fs");
+            } else if v == "Clock" {
+                push(norm, "clock");
+            } else if v == "Stdio" {
+                push(norm, "stdio");
+            } else if v == "Env" {
+                push(norm, "env");
+            } else {
+                push(norm, v);
+            }
+            i = i + 1;
+        }
+        row = row + " needs { " + sg_canonical_set(norm, ["fs", "clock", "stdio", "env"]) + " }";
+    }
+    if sg_at_word(p, "fails") && sg_peek_text(p) == "{" {
+        p = sg_next(p);
+        p = sg_parse_brace_set(p);
+        if p.err != "" {
+            return p;
+        }
+        let names: [str] = sg_split_lines(p.result);
+        if len(names) == 0 {
+            row = row + " fails {}";
+        } else {
+            let mut joined: str = "";
+            let mut i: int = 0;
+            while i < len(names) {
+                if i > 0 {
+                    joined = joined + ", ";
+                }
+                joined = joined + names[i];
+                i = i + 1;
+            }
+            row = row + " fails { " + joined + " }";
+        }
+    }
+    p.result = row;
+    return p;
+}
+
+fn sg_parse_type(mut p0: Parser) -> Parser {
+    let mut p: Parser = p0;
+    if p.err != "" {
+        return p;
+    }
+    let mut base: str = "";
+    if sg_at_op(p, "[") {
+        p = sg_next(p);
+        p = sg_parse_type(p);
+        if p.err != "" {
+            return p;
+        }
+        let inner: str = p.result;
+        if sg_at_op(p, ";") {
+            p = sg_next(p);
+            if p.kind != 2 {
+                return sg_fail(p, "sized array size must be an " + "integer literal");
+            }
+            let size: str = sg_int_render(p.text);
+            p = sg_next(p);
+            p = sg_expect_op(p, "]");
+            base = "[" + inner + "; " + size + "]";
+        } else {
+            p = sg_expect_op(p, "]");
+            base = "[" + inner + "]";
+        }
+    } else if sg_at_op(p, "(") {
+        p = sg_next(p);
+        let mut elems: [str] = [];
+        if !sg_at_op(p, ")") {
+            while p.err == "" {
+                p = sg_parse_type(p);
+                if p.err != "" {
+                    return p;
+                }
+                push(elems, p.result);
+                if sg_at_op(p, ",") {
+                    p = sg_next(p);
+                    if sg_at_op(p, ")") {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+        }
+        if len(elems) < 2 {
+            return sg_fail(p, "tuple types need at least two elements");
+        }
+        p = sg_expect_op(p, ")");
+        let mut joined: str = "";
+        let mut i: int = 0;
+        while i < len(elems) {
+            if i > 0 {
+                joined = joined + ", ";
+            }
+            joined = joined + elems[i];
+            i = i + 1;
+        }
+        base = "(" + joined + ")";
+    } else if sg_at_word(p, "opaque") {
+        p = sg_next(p);
+        p = sg_expect_name(p);
+        if p.err != "" {
+            return p;
+        }
+        base = "opaque " + p.result;
+    } else if sg_at_word(p, "fn") {
+        p = sg_next(p);
+        p = sg_expect_op(p, "(");
+        let mut params: [str] = [];
+        if !sg_at_op(p, ")") {
+            while p.err == "" {
+                p = sg_parse_type(p);
+                if p.err != "" {
+                    return p;
+                }
+                push(params, p.result);
+                if sg_at_op(p, ",") {
+                    p = sg_next(p);
+                    if sg_at_op(p, ")") {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+        }
+        p = sg_expect_op(p, ")");
+        let mut ret: str = "void";
+        if sg_at_op(p, "->") {
+            p = sg_next(p);
+            p = sg_parse_type(p);
+            if p.err != "" {
+                return p;
+            }
+            ret = p.result;
+        }
+        p = sg_parse_fn_row(p);
+        if p.err != "" {
+            return p;
+        }
+        let mut joined: str = "";
+        let mut i: int = 0;
+        while i < len(params) {
+            if i > 0 {
+                joined = joined + ", ";
+            }
+            joined = joined + params[i];
+            i = i + 1;
+        }
+        base = "fn(" + joined + ") -> " + ret + p.result;
+    } else if sg_at_word(p, "readonly") {
+        p = sg_next(p);
+        p = sg_parse_type(p);
+        if p.err != "" {
+            return p;
+        }
+        base = "readonly " + p.result;
+    } else {
+        p = sg_expect_name(p);
+        if p.err != "" {
+            return p;
+        }
+        let mut name: str = p.result;
+        if name == "i64" {
+            name = "int";
+        }
+        if sg_at_op(p, "<") {
+            p = sg_next(p);
+            let mut args: [str] = [];
+            while p.err == "" {
+                p = sg_parse_type(p);
+                if p.err != "" {
+                    return p;
+                }
+                push(args, p.result);
+                if sg_at_op(p, ",") {
+                    p = sg_next(p);
+                    if sg_at_op(p, ">") {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+            p = sg_expect_op(p, ">");
+            let mut joined: str = "";
+            let mut i: int = 0;
+            while i < len(args) {
+                if i > 0 {
+                    joined = joined + ", ";
+                }
+                joined = joined + args[i];
+                i = i + 1;
+            }
+            base = name + "<" + joined + ">";
+        } else {
+            base = name;
+        }
+    }
+    let mut parts: str = base;
+    while sg_at_op(p, "|") && p.err == "" {
+        p = sg_next(p);
+        p = sg_parse_type(p);
+        if p.err != "" {
+            return p;
+        }
+        parts = parts + " | " + p.result;
+    }
+    p.result = parts;
+    return p;
+}
+
+fn sg_parse_type_params(mut p0: Parser, allow_row: bool) -> Parser {
+    let mut p: Parser = p0;
+    p.result = "";
+    p.count = 0;
+    if !sg_at_op(p, "<") {
+        return p;
+    }
+    p = sg_next(p);
+    let mut tps: [str] = [];
+    let mut rows: [str] = [];
+    while p.err == "" {
+        if sg_at_word(p, "row") && sg_peek_kind(p) == 1 {
+            if !allow_row {
+                return sg_fail(p, "row parameters are only supported " + "on top-level functions in v1 " + "(fn map<T, row R>(...))");
+            }
+            p = sg_next(p);
+            p = sg_expect_name(p);
+            if p.err != "" {
+                return p;
+            }
+            push(rows, "row " + p.result);
+        } else {
+            p = sg_expect_name(p);
+            if p.err != "" {
+                return p;
+            }
+            push(tps, p.result);
+        }
+        if sg_at_op(p, ",") {
+            p = sg_next(p);
+            if sg_at_op(p, ">") {
+                break;
+            }
+            continue;
+        }
+        break;
+    }
+    p = sg_expect_op(p, ">");
+    let mut all: [str] = [];
+    let mut i: int = 0;
+    while i < len(tps) {
+        push(all, tps[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(rows) {
+        push(all, rows[i]);
+        i = i + 1;
+    }
+    let mut joined: str = "";
+    i = 0;
+    while i < len(all) {
+        if i > 0 {
+            joined = joined + ", ";
+        }
+        joined = joined + all[i];
+        i = i + 1;
+    }
+    p.result = "<" + joined + ">";
+    p.count = len(all);
+    return p;
+}
+
+fn sg_bin_prec(op: str) -> int {
+    if op == "||" {
+        return 1;
+    }
+    if op == "&&" {
+        return 2;
+    }
+    if op == "|" {
+        return 3;
+    }
+    if op == "^" {
+        return 4;
+    }
+    if op == "&" {
+        return 5;
+    }
+    if op == "==" || op == "!=" {
+        return 6;
+    }
+    if op == "<" || op == "<=" || op == ">" || op == ">=" {
+        return 7;
+    }
+    if op == "<<" || op == ">>" {
+        return 8;
+    }
+    if op == "+" || op == "-" {
+        return 9;
+    }
+    if op == "*" || op == "/" || op == "%" {
+        return 10;
+    }
+    return 0;
+}
+
+fn sg_parse_expr(mut p0: Parser, parent_prec: int) -> Parser {
+    let mut p: Parser = sg_parse_unary(p0);
+    if p.err != "" {
+        return p;
+    }
+    let mut left: str = p.result;
+    let mut left_prec: int = p.expr_prec;
+    while p.err == "" && p.kind == 5 {
+        let op: str = p.text;
+        let prec: int = sg_bin_prec(op);
+        if prec == 0 || prec < parent_prec {
+            break;
+        }
+        p = sg_next(p);
+        p = sg_parse_expr(p, prec + 1);
+        if p.err != "" {
+            return p;
+        }
+        let mut l: str = left;
+        if left_prec < prec {
+            l = "(" + l + ")";
+        }
+        left = l + " " + op + " " + p.result;
+        left_prec = prec;
+    }
+    if left_prec < parent_prec {
+        left = "(" + left + ")";
+    }
+    p.result = left;
+    p.expr_prec = left_prec;
+    return p;
+}
+
+fn sg_parse_unary(mut p0: Parser) -> Parser {
+    let mut p: Parser = p0;
+    if p.err != "" {
+        return p;
+    }
+    if sg_at_op(p, "-") || sg_at_op(p, "!") || sg_at_op(p, "~") {
+        let op: str = p.text;
+        p = sg_next(p);
+        p = sg_parse_unary(p);
+        if p.err != "" {
+            return p;
+        }
+        let mut inner: str = p.result;
+        if p.expr_prec < 99 {
+            inner = "(" + inner + ")";
+        }
+        p.result = op + inner;
+        p.expr_prec = 99;
+        return p;
+    }
+    if sg_at_op(p, "..") && sg_peek_text(p) == "." {
+        p = sg_next(p);
+        p = sg_next(p);
+        p = sg_parse_unary(p);
+        if p.err != "" {
+            return p;
+        }
+        let mut inner: str = p.result;
+        if p.expr_prec < 99 {
+            inner = "(" + inner + ")";
+        }
+        p.result = "..." + inner;
+        p.expr_prec = 99;
+        return p;
+    }
+    return sg_parse_postfix(p);
+}
+
+fn sg_parse_postfix(mut p0: Parser) -> Parser {
+    let mut p: Parser = sg_parse_primary(p0);
+    if p.err != "" {
+        return p;
+    }
+    let mut base: str = p.result;
+    while p.err == "" {
+        if sg_at_op(p, ".") {
+            p = sg_next(p);
+            if p.kind == 2 {
+                base = base + "." + sg_int_render(p.text);
+                p = sg_next(p);
+                continue;
+            }
+            p = sg_expect_name(p);
+            if p.err != "" {
+                return p;
+            }
+            base = base + "." + p.result;
+            if sg_at_op(p, "(") {
+                p = sg_parse_call_args(p);
+                if p.err != "" {
+                    return p;
+                }
+                base = base + "(" + p.result + ")";
+            }
+            continue;
+        }
+        if sg_at_op(p, "[") {
+            p = sg_next(p);
+            p = sg_parse_expr(p, 0);
+            if p.err != "" {
+                return p;
+            }
+            let idx: str = p.result;
+            p = sg_expect_op(p, "]");
+            base = base + "[" + idx + "]";
+            continue;
+        }
+        if sg_at_op(p, "(") {
+            p = sg_parse_call_args(p);
+            if p.err != "" {
+                return p;
+            }
+            base = base + "(" + p.result + ")";
+            continue;
+        }
+        if sg_at_op(p, "?") {
+            p = sg_next(p);
+            base = base + "?";
+            continue;
+        }
+        if sg_at_word(p, "as") {
+            p = sg_next(p);
+            p = sg_parse_type(p);
+            if p.err != "" {
+                return p;
+            }
+            base = base + " as " + p.result;
+            continue;
+        }
+        if sg_at_op(p, "..") {
+            p = sg_next(p);
+            p = sg_parse_unary(p);
+            if p.err != "" {
+                return p;
+            }
+            let mut hi: str = p.result;
+            if p.expr_prec < 99 {
+                hi = "(" + hi + ")";
+            }
+            let mut lo: str = base;
+            base = lo + ".." + hi;
+            continue;
+        }
+        break;
+    }
+    p.result = base;
+    p.expr_prec = 99;
+    return p;
+}
+
+fn sg_parse_call_args(mut p0: Parser) -> Parser {
+    let mut p: Parser = sg_expect_op(p0, "(");
+    let mut args: [str] = [];
+    if !sg_at_op(p, ")") {
+        while p.err == "" {
+            if p.kind == 1 && !sg_is_keyword(p.text) && sg_peek_text(p) == ":" {
+                let nm: str = p.text;
+                p = sg_next(p);
+                p = sg_next(p);
+                p = sg_parse_expr(p, 0);
+                if p.err != "" {
+                    return p;
+                }
+                push(args, nm + ": " + p.result);
+            } else {
+                p = sg_parse_expr(p, 0);
+                if p.err != "" {
+                    return p;
+                }
+                push(args, p.result);
+            }
+            if sg_at_op(p, ",") {
+                p = sg_next(p);
+                if sg_at_op(p, ")") {
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+    }
+    p = sg_expect_op(p, ")");
+    let mut joined: str = "";
+    let mut i: int = 0;
+    while i < len(args) {
+        if i > 0 {
+            joined = joined + ", ";
+        }
+        joined = joined + args[i];
+        i = i + 1;
+    }
+    p.result = joined;
+    return p;
+}
+
+fn sg_trim_ws(s: str) -> str {
+    let mut a: int = 0;
+    let mut b: int = len(s);
+    while a < b {
+        let c: int = char_at(s, a);
+        if c == 32 || c == 9 || c == 13 || c == 10 {
+            a = a + 1;
+        } else {
+            break;
+        }
+    }
+    while b > a {
+        let c: int = char_at(s, b - 1);
+        if c == 32 || c == 9 || c == 13 || c == 10 {
+            b = b - 1;
+        } else {
+            break;
+        }
+    }
+    return substr(s, a, b - a);
+}
+
+fn sg_parse_primary(mut p0: Parser) -> Parser {
+    let mut p: Parser = p0;
+    if p.err != "" {
+        return p;
+    }
+    if p.kind == 2 {
+        p.result = sg_int_render(p.text);
+        p.expr_prec = 99;
+        return sg_next(p);
+    }
+    if p.kind == 3 {
+        p.result = sg_float_render(p.text);
+        p.expr_prec = 99;
+        return sg_next(p);
+    }
+    if p.kind == 4 {
+        p.result = sg_escape_str(p.text);
+        p.expr_prec = 99;
+        return sg_next(p);
+    }
+    if sg_at_op(p, "(") {
+        p = sg_next(p);
+        if sg_at_op(p, ")") {
+            p = sg_next(p);
+            p.result = "()";
+            p.expr_prec = 99;
+            return p;
+        }
+        p = sg_parse_expr(p, 0);
+        if p.err != "" {
+            return p;
+        }
+        let first: str = p.result;
+        if sg_at_op(p, ",") {
+            let mut elems: [str] = [first];
+            while sg_at_op(p, ",") && p.err == "" {
+                p = sg_next(p);
+                if sg_at_op(p, ")") {
+                    break;
+                }
+                p = sg_parse_expr(p, 0);
+                if p.err != "" {
+                    return p;
+                }
+                push(elems, p.result);
+            }
+            p = sg_expect_op(p, ")");
+            let mut joined: str = "";
+            let mut i: int = 0;
+            while i < len(elems) {
+                if i > 0 {
+                    joined = joined + ", ";
+                }
+                joined = joined + elems[i];
+                i = i + 1;
+            }
+            p.result = "(" + joined + ")";
+            p.expr_prec = 99;
+            return p;
+        }
+        p = sg_expect_op(p, ")");
+        p.result = first;
+        return p;
+    }
+    if sg_at_op(p, "[") {
+        p = sg_next(p);
+        let mut elems: [str] = [];
+        if !sg_at_op(p, "]") {
+            while p.err == "" {
+                p = sg_parse_expr(p, 0);
+                if p.err != "" {
+                    return p;
+                }
+                push(elems, p.result);
+                if sg_at_op(p, ",") {
+                    p = sg_next(p);
+                    if sg_at_op(p, "]") {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+        }
+        p = sg_expect_op(p, "]");
+        let mut joined: str = "";
+        let mut i: int = 0;
+        while i < len(elems) {
+            if i > 0 {
+                joined = joined + ", ";
+            }
+            joined = joined + elems[i];
+            i = i + 1;
+        }
+        p.result = "[" + joined + "]";
+        p.expr_prec = 99;
+        return p;
+    }
+    if sg_at_word(p, "fn") {
+        p = sg_next(p);
+        p = sg_parse_params(p, 4, "");
+        if p.err != "" {
+            return p;
+        }
+        let params: str = p.result;
+        let mut ret: str = "";
+        if sg_at_op(p, "->") {
+            p = sg_next(p);
+            p = sg_parse_type(p);
+            if p.err != "" {
+                return p;
+            }
+            if p.result != "void" {
+                ret = " -> " + p.result;
+            }
+        }
+        p = sg_parse_clauses(p, 4);
+        if p.err != "" {
+            return p;
+        }
+        ret = ret + p.aux;
+        if !sg_at_op(p, "{") {
+            return sg_fail(p, "expected '{', got " + sg_describe(p));
+        }
+        let body_start: int = p.pos;
+        p = sg_skip_body(p);
+        if p.err != "" {
+            return p;
+        }
+        let mut end: int = p.tok_pos;
+        while end > body_start && substr(p.src, end - 1, 1) != "}" {
+            end = end - 1;
+        }
+        let body: str = sg_trim_ws(substr(p.src, body_start, end - 1 - body_start));
+        if body == "" {
+            p.result = "fn(" + params + ")" + ret + " {}";
+        } else {
+            p.result = "fn(" + params + ")" + ret + " {\n    " + body + "\n}";
+        }
+        p.expr_prec = 99;
+        return p;
+    }
+    if p.kind == 1 {
+        if p.text == "true" || p.text == "false" {
+            p.result = p.text;
+            p.expr_prec = 99;
+            return sg_next(p);
+        }
+        if sg_is_keyword(p.text) {
+            return sg_fail(p, "expected an expression, got " + sg_describe(p));
+        }
+        let name: str = p.text;
+        p = sg_next(p);
+        if sg_at_op(p, "{") && sg_peek_kind(p) == 1 && sg_peek2_text(p) == ":" {
+            p = sg_next(p);
+            let mut fields: [str] = [];
+            while p.err == "" && !sg_at_op(p, "}") {
+                p = sg_expect_name(p);
+                if p.err != "" {
+                    return p;
+                }
+                let fname: str = p.result;
+                p = sg_expect_op(p, ":");
+                p = sg_parse_expr(p, 0);
+                if p.err != "" {
+                    return p;
+                }
+                push(fields, fname + ": " + p.result);
+                if sg_at_op(p, ",") {
+                    p = sg_next(p);
+                    continue;
+                }
+                break;
+            }
+            p = sg_expect_op(p, "}");
+            if len(fields) == 0 {
+                p.result = name + " {}";
+            } else {
+                let mut joined: str = "";
+                let mut i: int = 0;
+                while i < len(fields) {
+                    if i > 0 {
+                        joined = joined + ", ";
+                    }
+                    joined = joined + fields[i];
+                    i = i + 1;
+                }
+                p.result = name + " { " + joined + " }";
+            }
+            p.expr_prec = 99;
+            return p;
+        }
+        if sg_at_op(p, "(") {
+            p = sg_parse_call_args(p);
+            if p.err != "" {
+                return p;
+            }
+            p.result = name + "(" + p.result + ")";
+            p.expr_prec = 99;
+            return p;
+        }
+        p.result = name;
+        p.expr_prec = 99;
+        return p;
+    }
+    return sg_fail(p, "expected an expression, got " + sg_describe(p));
+}
+
+fn sg_ctx_noun(ctx: int) -> str {
+    if ctx == 1 {
+        return "extern functions";
+    }
+    if ctx == 2 {
+        return "trait methods";
+    }
+    if ctx == 3 {
+        return "methods";
+    }
+    return "lambdas";
+}
+
+fn sg_parse_params(mut p0: Parser, ctx: int, receiver: str) -> Parser {
+    let mut p: Parser = sg_expect_op(p0, "(");
+    let mut parts: [str] = [];
+    let mut has_self: int = 0;
+    let mut seen_default: bool = false;
+    let mut variadic_seen: bool = false;
+    if !sg_at_op(p, ")") {
+        while p.err == "" {
+            if (ctx == 2 || ctx == 3) && len(parts) == 0 && has_self == 0 && sg_at_word(p, "self") && (sg_peek_text(p) == "," || sg_peek_text(p) == ")") {
+                has_self = 1;
+                p = sg_next(p);
+                if ctx == 3 {
+                    push(parts, "self: " + receiver);
+                }
+                if sg_at_op(p, ",") {
+                    p = sg_next(p);
+                    if sg_at_op(p, ")") {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+            let mut is_mut: bool = false;
+            if sg_at_word(p, "mut") {
+                is_mut = true;
+                p = sg_next(p);
+            }
+            let name_pos: int = p.tok_pos;
+            p = sg_expect_name(p);
+            if p.err != "" {
+                return p;
+            }
+            let pname: str = p.result;
+            p = sg_expect_op(p, ":");
+            if p.err != "" {
+                return p;
+            }
+            let mut ptype: str = "";
+            let mut is_variadic: bool = false;
+            if sg_at_op(p, "..") && sg_peek_text(p) == "." {
+                if ctx != 0 {
+                    return sg_err_at(p, name_pos, "variadic parameters are not " + "supported in " + sg_ctx_noun(ctx) + " in v1");
+                }
+                if variadic_seen {
+                    return sg_err_at(p, name_pos, "only one variadic parameter " + "is allowed");
+                }
+                is_variadic = true;
+                variadic_seen = true;
+                p = sg_next(p);
+                p = sg_next(p);
+                p = sg_parse_type(p);
+                if p.err != "" {
+                    return p;
+                }
+                ptype = "..." + p.result;
+                if is_mut {
+                    return sg_err_at(p, name_pos, "variadic parameter cannot be " + "mut (the pack is already a " + "fresh array)");
+                }
+            } else {
+                if variadic_seen {
+                    return sg_err_at(p, name_pos, "variadic parameter must be " + "the last parameter");
+                }
+                p = sg_parse_type(p);
+                if p.err != "" {
+                    return p;
+                }
+                ptype = p.result;
+            }
+            let mut shown_name: str = pname;
+            if is_mut {
+                shown_name = "mut " + pname;
+            }
+            let mut part: str = shown_name + ": " + ptype;
+            if sg_at_op(p, "=") {
+                if is_variadic {
+                    return sg_err_at(p, name_pos, "variadic parameter '" + pname + "' cannot have a default " + "argument");
+                }
+                if ctx != 0 {
+                    return sg_err_at(p, name_pos, "default arguments are not " + "supported in " + sg_ctx_noun(ctx) + " in v1");
+                }
+                p = sg_next(p);
+                p = sg_parse_expr(p, 0);
+                if p.err != "" {
+                    return p;
+                }
+                part = part + " = " + p.result;
+                seen_default = true;
+            } else if seen_default {
+                return sg_err_at(p, name_pos, "default arguments must be " + "trailing: parameter '" + pname + "' has no default after a " + "defaulted parameter");
+            }
+            push(parts, part);
+            if sg_at_op(p, ",") {
+                p = sg_next(p);
+                if sg_at_op(p, ")") {
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+    }
+    p = sg_expect_op(p, ")");
+    let mut joined: str = "";
+    let mut i: int = 0;
+    while i < len(parts) {
+        if i > 0 {
+            joined = joined + ", ";
+        }
+        joined = joined + parts[i];
+        i = i + 1;
+    }
+    p.result = joined;
+    p.count = has_self;
+    return p;
+}
+
+fn sg_at_clause(p: Parser) -> str {
+    if p.kind != 1 {
+        return "";
+    }
+    let w: str = p.text;
+    if w == "requires" || w == "ensures" || w == "invariant" || w == "effect" || w == "assurance" || w == "capabilities" {
+        return w;
+    }
+    if (w == "fails" || w == "needs") && sg_peek_text(p) == "{" {
+        return w;
+    }
+    if w == "row" && sg_peek_kind(p) == 1 {
+        return w;
+    }
+    return "";
+}
+
+fn sg_parse_clauses(mut p0: Parser, ctx: int) -> Parser {
+    let mut p: Parser = p0;
+    let mut row_var: str = "";
+    let mut ensures_seen: int = 0;
+    let mut suffix: str = "";
+    while p.err == "" {
+        let kw: str = sg_at_clause(p);
+        if kw == "" {
+            break;
+        }
+        let kw_pos: int = p.tok_pos;
+        if kw == "invariant" {
+            return sg_err_at(p, kw_pos, "invariant clauses belong inside a " + "struct declaration, after its " + "fields");
+        }
+        if ctx == 1 || ctx == 2 {
+            if kw == "requires" || kw == "ensures" {
+                return sg_err_at(p, kw_pos, "contracts are not supported in " + sg_ctx_noun(ctx) + " in v1");
+            }
+            return sg_err_at(p, kw_pos, kw + " clauses are not supported in " + sg_ctx_noun(ctx) + " in v1");
+        }
+        if ctx == 3 && kw != "requires" && kw != "ensures" {
+            return sg_err_at(p, kw_pos, kw + " clauses are not supported in " + "methods in v1");
+        }
+        if ctx == 4 && kw != "capabilities" && kw != "needs" && kw != "fails" {
+            if kw == "requires" || kw == "ensures" {
+                return sg_err_at(p, kw_pos, "contracts are not supported in " + "lambdas in v1");
+            }
+            return sg_err_at(p, kw_pos, kw + " clauses are not supported in " + "lambdas in v1");
+        }
+        p = sg_next(p);
+        if kw == "requires" || kw == "ensures" {
+            if kw == "ensures" {
+                ensures_seen = 1;
+            }
+            p = sg_parse_expr(p, 0);
+            if p.err != "" {
+                return p;
+            }
+        } else if kw == "effect" || kw == "assurance" {
+            p = sg_expect_name(p);
+            if p.err != "" {
+                return p;
+            }
+        } else if kw == "capabilities" {
+            if sg_at_op(p, "{") {
+                p = sg_parse_brace_set(p);
+                if p.err != "" {
+                    return p;
+                }
+                let caps: str = sg_canonical_set(sg_split_lines(p.result), ["clock", "console", "file", "machine", "net", "process"]);
+                if caps == "" {
+                    suffix = suffix + " capabilities none";
+                } else {
+                    suffix = suffix + " capabilities " + caps;
+                }
+            } else {
+                let mut names: [str] = [];
+                while p.err == "" {
+                    p = sg_expect_name(p);
+                    if p.err != "" {
+                        return p;
+                    }
+                    push(names, p.result);
+                    if sg_at_op(p, ",") {
+                        p = sg_next(p);
+                        continue;
+                    }
+                    break;
+                }
+                let caps: str = sg_canonical_set(names, ["clock", "console", "file", "machine", "net", "process"]);
+                if caps == "" {
+                    suffix = suffix + " capabilities none";
+                } else {
+                    suffix = suffix + " capabilities " + caps;
+                }
+            }
+        } else if kw == "fails" || kw == "needs" {
+            p = sg_parse_brace_set(p);
+            if p.err != "" {
+                return p;
+            }
+            let names: [str] = sg_split_lines(p.result);
+            let mut joined: str = "";
+            let mut i: int = 0;
+            while i < len(names) {
+                if i > 0 {
+                    joined = joined + ", ";
+                }
+                joined = joined + names[i];
+                i = i + 1;
+            }
+            if kw == "fails" && len(names) == 0 {
+                suffix = suffix + " fails {}";
+            } else {
+                suffix = suffix + " " + kw + " { " + joined + " }";
+            }
+        } else if kw == "row" {
+            p = sg_expect_name(p);
+            if p.err != "" {
+                return p;
+            }
+            row_var = p.result;
+        }
+    }
+    p.result = row_var;
+    p.count = ensures_seen;
+    p.aux = suffix;
+    return p;
+}
+
+fn sg_parse_fn(mut p0: Parser, kind: int, receiver: str) -> Parser {
+    let mut p: Parser = p0;
+    let fn_pos: int = p.tok_pos;
+    if !sg_at_word(p, "fn") {
+        return sg_fail(p, "expected 'fn', got " + sg_describe(p));
+    }
+    p = sg_next(p);
+    p = sg_expect_name(p);
+    if p.err != "" {
+        return p;
+    }
+    let name: str = p.result;
+    let mut tp: str = "";
+    let mut tp_count: int = 0;
+    if kind != 5 {
+        p = sg_parse_type_params(p, kind == 0 || kind == 2 || kind == 3 || kind == 4);
+        if p.err != "" {
+            return p;
+        }
+        tp = p.result;
+        tp_count = p.count;
+        if kind == 6 && tp_count > 0 {
+            return sg_err_at(p, fn_pos, "generic methods are not supported " + "in traits v1");
+        }
+    }
+    let mut ctx: int = 0;
+    if kind == 1 {
+        ctx = 1;
+    }
+    if kind == 5 {
+        ctx = 2;
+    }
+    if kind == 6 {
+        ctx = 3;
+    }
+    p = sg_parse_params(p, ctx, receiver);
+    if p.err != "" {
+        return p;
+    }
+    let params: str = p.result;
+    let has_self: int = p.count;
+    let mut ret: str = "void";
+    if sg_at_op(p, "->") {
+        p = sg_next(p);
+        p = sg_parse_type(p);
+        if p.err != "" {
+            return p;
+        }
+        ret = p.result;
+    }
+    p = sg_parse_clauses(p, ctx);
+    if p.err != "" {
+        return p;
+    }
+    let row_var: str = p.result;
+    if p.count == 1 && ret == "void" && kind != 5 {
+        return sg_err_at(p, fn_pos, "ensures clause on void function '" + name + "' (there is no result to promise " + "about)");
+    }
+    if kind == 2 {
+        if ret != "int" && ret != "str" && ret != "bool" {
+            return sg_err_at(p, fn_pos, "async function '" + name + "' must declare a return type of " + "int, str, or bool in v1 (got '" + ret + "')");
+        }
+        if tp_count > 0 {
+            return sg_err_at(p, fn_pos, "async function '" + name + "' cannot be generic in v1");
+        }
+        ret = "Generator<" + ret + ">";
+    }
+    if kind == 1 {
+        p = sg_expect_op(p, ";");
+        if p.err != "" {
+            return p;
+        }
+    } else if kind == 5 && sg_at_op(p, ";") {
+        p = sg_next(p);
+    } else {
+        if kind == 5 && has_self == 0 {
+            return sg_err_at(p, fn_pos, "trait default method '" + name + "' must declare 'self' as its " + "first parameter");
+        }
+        p = sg_skip_body(p);
+        if p.err != "" {
+            return p;
+        }
+    }
+    let mut sig: str = "";
+    if kind == 1 {
+        sig = "extern ";
+    }
+    sig = sig + "fn " + name + tp + "(" + params + ")";
+    if ret != "void" {
+        sig = sig + " -> " + ret;
+    }
+    if row_var != "" {
+        sig = sig + " row " + row_var;
+    }
+    p.result = sig;
+    p.aux = name;
+    p.count = has_self;
+    return p;
+}
+
+fn sg_new_module(name: str) -> Module {
+    let e: [str] = [];
+    return Module { name: name, err: "", imports: e, functions: e, s_sig: e, s_obj: e, e_sig: e, e_obj: e, t_sig: e, t_obj: e, i_sig: e, i_obj: e, a_sig: e, a_obj: e, n_sig: e, n_obj: e };
+}
+
+fn sg_obj(keys: [str], vals: [str]) -> str {
+    let mut out: str = "{\n";
+    let mut i: int = 0;
+    while i < len(keys) {
+        out = out + " " + sg_json_str(keys[i]) + ": " + vals[i];
+        if i + 1 < len(keys) {
+            out = out + ",";
+        }
+        out = out + "\n";
+        i = i + 1;
+    }
+    return out + "}";
+}
+
+fn sg_scan_module(name: str, src: str) -> Module {
+    let mut m: Module = sg_new_module(name);
+    let mut p: Parser = Parser { src: src, pos: 0, kind: 0, text: "", tok_pos: 0, err: "", result: "", aux: "", count: 0, expr_prec: 0 };
+    p = sg_next(p);
+    while p.err == "" && p.kind != 0 {
+        if sg_at_word(p, "import") {
+            p = sg_next(p);
+            if p.kind != 4 {
+                p = sg_fail(p, "import needs a string path");
+                break;
+            }
+            push(m.imports, p.text);
+            p = sg_next(p);
+            p = sg_expect_op(p, ";");
+        } else if sg_at_word(p, "struct") || sg_at_op(p, "@") {
+            if sg_at_op(p, "@") {
+                p = sg_next(p);
+                if !sg_at_word(p, "derive") {
+                    p = sg_fail(p, "only @derive(...) is " + "supported");
+                    break;
+                }
+                p = sg_next(p);
+                p = sg_expect_op(p, "(");
+                let mut depth: int = 1;
+                while p.err == "" && p.kind != 0 && depth > 0 {
+                    if sg_at_op(p, "(") {
+                        depth = depth + 1;
+                    }
+                    if sg_at_op(p, ")") {
+                        depth = depth - 1;
+                    }
+                    p = sg_next(p);
+                }
+                if p.err != "" {
+                    break;
+                }
+                if !sg_at_word(p, "struct") {
+                    p = sg_fail(p, "expected 'struct', got " + sg_describe(p));
+                    break;
+                }
+            }
+            p = sg_next(p);
+            p = sg_expect_name(p);
+            if p.err != "" {
+                break;
+            }
+            let sname: str = p.result;
+            p = sg_parse_type_params(p, false);
+            if p.err != "" {
+                break;
+            }
+            let tp: str = p.result;
+            p = sg_expect_op(p, "{");
+            let mut fields: [str] = [];
+            let mut invariant_seen: bool = false;
+            while p.err == "" && !sg_at_op(p, "}") {
+                if p.kind == 0 {
+                    p = sg_fail(p, "unterminated struct");
+                    break;
+                }
+                if sg_at_word(p, "invariant") {
+                    if invariant_seen {
+                        p = sg_fail(p, "duplicate invariant " + "clause in v1 (join " + "conditions with &&)");
+                        break;
+                    }
+                    invariant_seen = true;
+                    p = sg_next(p);
+                    p = sg_parse_expr(p, 0);
+                    if p.err != "" {
+                        break;
+                    }
+                    if sg_at_op(p, ",") || sg_at_op(p, ";") {
+                        p = sg_next(p);
+                        continue;
+                    }
+                    if sg_at_op(p, "}") {
+                        break;
+                    }
+                    p = sg_fail(p, "expected ';' or '}' after " + "the invariant clause");
+                    break;
+                }
+                if invariant_seen {
+                    p = sg_fail(p, "struct fields must come " + "before the invariant clause");
+                    break;
+                }
+                if sg_at_word(p, "embed") && sg_peek_text(p) != ":" {
+                    p = sg_next(p);
+                    p = sg_parse_type(p);
+                    if p.err != "" {
+                        break;
+                    }
+                    push(fields, p.result + ": " + p.result);
+                } else {
+                    p = sg_expect_name(p);
+                    if p.err != "" {
+                        break;
+                    }
+                    let fname: str = p.result;
+                    p = sg_expect_op(p, ":");
+                    p = sg_parse_type(p);
+                    if p.err != "" {
+                        break;
+                    }
+                    push(fields, fname + ": " + p.result);
+                }
+                if sg_at_op(p, ",") || sg_at_op(p, ";") {
+                    p = sg_next(p);
+                    continue;
+                }
+                if sg_at_op(p, "}") {
+                    break;
+                }
+                p = sg_fail(p, "expected ',' or ';' between " + "struct fields");
+                break;
+            }
+            if p.err != "" {
+                break;
+            }
+            p = sg_expect_op(p, "}");
+            if p.err != "" {
+                break;
+            }
+            let mut joined: str = "";
+            let mut i: int = 0;
+            while i < len(fields) {
+                if i > 0 {
+                    joined = joined + "; ";
+                }
+                joined = joined + fields[i];
+                i = i + 1;
+            }
+            let sig: str = "struct " + sname + tp + " { " + joined + " }";
+            push(m.s_sig, sig);
+            push(m.s_obj, sg_obj(["fields", "name", "signature"], [sg_json_array(fields, 1), sg_json_str(sname), sg_json_str(sig)]));
+        } else if sg_at_word(p, "enum") {
+            p = sg_next(p);
+            p = sg_expect_name(p);
+            if p.err != "" {
+                break;
+            }
+            let ename: str = p.result;
+            p = sg_parse_type_params(p, false);
+            if p.err != "" {
+                break;
+            }
+            let tp: str = p.result;
+            p = sg_expect_op(p, "{");
+            let mut variants: [str] = [];
+            while p.err == "" && !sg_at_op(p, "}") {
+                if p.kind == 0 {
+                    p = sg_fail(p, "unterminated enum");
+                    break;
+                }
+                p = sg_expect_name(p);
+                if p.err != "" {
+                    break;
+                }
+                let mut variant: str = p.result;
+                if sg_at_op(p, "(") {
+                    p = sg_next(p);
+                    p = sg_parse_type(p);
+                    if p.err != "" {
+                        break;
+                    }
+                    if sg_at_op(p, ",") {
+                        p = sg_fail(p, "enum variants take at " + "most one payload type " + "in v1");
+                        break;
+                    }
+                    variant = variant + "(" + p.result + ")";
+                    p = sg_expect_op(p, ")");
+                    if p.err != "" {
+                        break;
+                    }
+                }
+                push(variants, variant);
+                if sg_at_op(p, ",") || sg_at_op(p, ";") {
+                    p = sg_next(p);
+                    continue;
+                }
+                if sg_at_op(p, "}") {
+                    break;
+                }
+                p = sg_fail(p, "expected ',' or ';' between " + "enum variants");
+                break;
+            }
+            if p.err != "" {
+                break;
+            }
+            p = sg_expect_op(p, "}");
+            if p.err != "" {
+                break;
+            }
+            let mut joined: str = "";
+            let mut i: int = 0;
+            while i < len(variants) {
+                if i > 0 {
+                    joined = joined + ", ";
+                }
+                joined = joined + variants[i];
+                i = i + 1;
+            }
+            let sig: str = "enum " + ename + tp + " { " + joined + " }";
+            push(m.e_sig, sig);
+            push(m.e_obj, sg_obj(["name", "signature", "variants"], [sg_json_str(ename), sg_json_str(sig), sg_json_array(variants, 1)]));
+        } else if sg_at_word(p, "trait") {
+            let kw_pos: int = p.tok_pos;
+            p = sg_next(p);
+            p = sg_expect_name(p);
+            if p.err != "" {
+                break;
+            }
+            let tname: str = p.result;
+            p = sg_parse_type_params(p, false);
+            if p.err != "" {
+                break;
+            }
+            if p.count > 0 {
+                p = sg_err_at(p, kw_pos, "generic traits are not " + "supported in v1");
+                break;
+            }
+            p = sg_expect_op(p, "{");
+            let mut methods: [str] = [];
+            while p.err == "" && !sg_at_op(p, "}") {
+                if p.kind == 0 {
+                    p = sg_fail(p, "unterminated trait");
+                    break;
+                }
+                p = sg_parse_fn(p, 5, "");
+                if p.err != "" {
+                    break;
+                }
+                push(methods, p.result);
+            }
+            if p.err != "" {
+                break;
+            }
+            p = sg_expect_op(p, "}");
+            if p.err != "" {
+                break;
+            }
+            methods = sg_sort_strs(methods);
+            let sig: str = "trait " + tname;
+            push(m.t_sig, sig);
+            push(m.t_obj, sg_obj(["methods", "name", "signature"], [sg_json_array(methods, 1), sg_json_str(tname), sg_json_str(sig)]));
+        } else if sg_at_word(p, "impl") {
+            p = sg_next(p);
+            p = sg_parse_type(p);
+            if p.err != "" {
+                break;
+            }
+            let target: str = p.result;
+            let mut sig: str = "impl " + target;
+            let mut receiver: str = target;
+            if sg_at_word(p, "for") {
+                p = sg_next(p);
+                p = sg_expect_name(p);
+                if p.err != "" {
+                    break;
+                }
+                receiver = p.result;
+                sig = "impl " + target + " for " + receiver;
+            }
+            p = sg_expect_op(p, "{");
+            let mut methods: [str] = [];
+            while p.err == "" && !sg_at_op(p, "}") {
+                if p.kind == 0 {
+                    p = sg_fail(p, "unterminated impl");
+                    break;
+                }
+                p = sg_parse_fn(p, 6, receiver);
+                if p.err != "" {
+                    break;
+                }
+                push(methods, p.result);
+            }
+            if p.err != "" {
+                break;
+            }
+            p = sg_expect_op(p, "}");
+            if p.err != "" {
+                break;
+            }
+            methods = sg_sort_strs(methods);
+            push(m.i_sig, sig);
+            push(m.i_obj, sg_obj(["methods", "signature"], [sg_json_array(methods, 1), sg_json_str(sig)]));
+        } else if sg_at_word(p, "type") {
+            p = sg_next(p);
+            p = sg_expect_name(p);
+            if p.err != "" {
+                break;
+            }
+            let aname: str = p.result;
+            p = sg_expect_op(p, "=");
+            p = sg_parse_type(p);
+            if p.err != "" {
+                break;
+            }
+            let target: str = p.result;
+            if sg_at_word(p, "where") {
+                p = sg_skip_to_semi(p);
+            } else {
+                p = sg_expect_op(p, ";");
+            }
+            if p.err != "" {
+                break;
+            }
+            let sig: str = "type " + aname + " = " + target;
+            push(m.a_sig, sig);
+            push(m.a_obj, sg_obj(["name", "signature"], [sg_json_str(aname), sg_json_str(sig)]));
+        } else if sg_at_word(p, "newtype") {
+            p = sg_next(p);
+            p = sg_expect_name(p);
+            if p.err != "" {
+                break;
+            }
+            let nname: str = p.result;
+            p = sg_expect_op(p, "=");
+            p = sg_parse_type(p);
+            if p.err != "" {
+                break;
+            }
+            let target: str = p.result;
+            p = sg_expect_op(p, ";");
+            if p.err != "" {
+                break;
+            }
+            let sig: str = "newtype " + nname + "(" + target + ")";
+            push(m.n_sig, sig);
+            push(m.n_obj, sg_obj(["name", "signature"], [sg_json_str(nname), sg_json_str(sig)]));
+        } else if sg_at_word(p, "extern") {
+            p = sg_next(p);
+            p = sg_parse_fn(p, 1, "");
+            if p.err != "" {
+                break;
+            }
+            push(m.functions, p.result);
+        } else if sg_at_word(p, "async") && sg_peek_text(p) == "fn" {
+            p = sg_next(p);
+            p = sg_parse_fn(p, 2, "");
+            if p.err != "" {
+                break;
+            }
+            push(m.functions, p.result);
+        } else if sg_at_word(p, "const") && sg_peek_text(p) == "fn" {
+            p = sg_next(p);
+            p = sg_parse_fn(p, 3, "");
+            if p.err != "" {
+                break;
+            }
+            push(m.functions, p.result);
+        } else if sg_at_word(p, "stage1") && sg_peek_text(p) == "fn" {
+            p = sg_next(p);
+            p = sg_parse_fn(p, 4, "");
+            if p.err != "" {
+                break;
+            }
+        } else if sg_at_word(p, "const") {
+            p = sg_skip_to_semi(p);
+        } else if sg_at_word(p, "effect") || sg_at_word(p, "assurance") || sg_at_word(p, "capabilities") {
+            p = sg_skip_to_semi(p);
+        } else if sg_at_word(p, "module") || sg_at_word(p, "macro_rules") || sg_at_word(p, "syntax") || sg_at_word(p, "proc_macro") {
+            p = sg_fail(p, "signatures: expansion declarations " + "(module/macro_rules/syntax/" + "proc_macro) are not scanned in v1");
+            break;
+        } else {
+            p = sg_parse_fn(p, 0, "");
+            if p.err != "" {
+                break;
+            }
+            push(m.functions, p.result);
+        }
+    }
+    m.err = p.err;
+    m.imports = sg_sort_strs(m.imports);
+    m.functions = sg_sort_strs(m.functions);
+    return m;
+}
+
+fn sg_valid_utf8(s: str) -> bool {
+    let mut i: int = 0;
+    while i < len(s) {
+        let b0: int = char_at(s, i);
+        if b0 < 128 {
+            i = i + 1;
+            continue;
+        }
+        let mut width: int = 0;
+        let mut cp: int = 0;
+        if b0 >= 194 && b0 < 224 {
+            width = 2;
+            cp = (b0 - 192) * 64;
+        } else if b0 >= 224 && b0 < 240 {
+            width = 3;
+            cp = (b0 - 224) * 4096;
+        } else if b0 >= 240 && b0 < 245 {
+            width = 4;
+            cp = (b0 - 240) * 262144;
+        } else {
+            return false;
+        }
+        if i + width > len(s) {
+            return false;
+        }
+        let mut j: int = 1;
+        while j < width {
+            let b: int = char_at(s, i + j);
+            if b < 128 || b >= 192 {
+                return false;
+            }
+            let mut shift: int = 1;
+            let mut k: int = j;
+            while k + 1 < width {
+                shift = shift * 64;
+                k = k + 1;
+            }
+            cp = cp + (b - 128) * shift;
+            j = j + 1;
+        }
+        if width == 2 && cp < 128 {
+            return false;
+        }
+        if width == 3 && cp < 2048 {
+            return false;
+        }
+        if width == 4 && (cp < 65536 || cp > 1114111) {
+            return false;
+        }
+        if cp >= 55296 && cp < 57344 {
+            return false;
+        }
+        i = i + width;
+    }
+    return true;
+}
+
+fn sg_scan_file(name: str, path: str) -> Module {
+    let src: str = read_file(path);
+    if !sg_valid_utf8(src) {
+        let mut m: Module = sg_new_module(name);
+        m.err = "invalid UTF-8 in " + path;
+        return m;
+    }
+    return sg_scan_module(name, src);
+}
+
+fn sg_decl_array(sigs: [str], objs: [str]) -> str {
+    if len(objs) == 0 {
+        return "[]";
+    }
+    let order: [int] = sg_sort_idx(sigs);
+    let mut out: str = "[\n";
+    let mut i: int = 0;
+    while i < len(order) {
+        out = out + "  " + sg_shift(objs[order[i]], 2);
+        if i + 1 < len(order) {
+            out = out + ",";
+        }
+        out = out + "\n";
+        i = i + 1;
+    }
+    return out + " ]";
+}
+
+fn sg_module_json(m: Module) -> str {
+    return sg_obj(["aliases", "enums", "functions", "impls", "imports", "module", "newtypes", "structs", "traits"], [sg_decl_array(m.a_sig, m.a_obj), sg_decl_array(m.e_sig, m.e_obj), sg_json_array(m.functions, 1), sg_decl_array(m.i_sig, m.i_obj), sg_json_array(m.imports, 1), sg_json_str(m.name), sg_decl_array(m.n_sig, m.n_obj), sg_decl_array(m.s_sig, m.s_obj), sg_decl_array(m.t_sig, m.t_obj)]);
+}
+
+fn sg_stdlib_names(stdlib: str) -> [str] {
+    let all: [str] = readdir(stdlib);
+    let mut names: [str] = [];
+    let mut i: int = 0;
+    while i < len(all) {
+        if ends_with(all[i], ".fg") {
+            push(names, all[i]);
+        }
+        i = i + 1;
+    }
+    return sg_sort_strs(names);
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    let mut stdlib: str = "";
+    let mut cwd: str = "";
+    let mut list_only: bool = false;
+    let mut all: bool = false;
+    let mut module: str = "";
+    let mut have_module: bool = false;
+    let mut i: int = 0;
+    while i < len(argv) {
+        let a: str = argv[i];
+        if a == "--stdlib" && i + 1 < len(argv) {
+            stdlib = argv[i + 1];
+            i = i + 1;
+        } else if a == "--cwd" && i + 1 < len(argv) {
+            cwd = argv[i + 1];
+            i = i + 1;
+        } else if a == "--module" && i + 1 < len(argv) {
+            module = argv[i + 1];
+            have_module = true;
+            i = i + 1;
+        } else if a == "--list" {
+            list_only = true;
+        } else if a == "--all" {
+            all = true;
+        }
+        i = i + 1;
+    }
+    if list_only {
+        let names: [str] = sg_stdlib_names(stdlib);
+        println("{");
+        println(" \"modules\": " + sg_shift(sg_json_array(names, 0), 1));
+        println("}");
+        return 0;
+    }
+    if all {
+        let names: [str] = sg_stdlib_names(stdlib);
+        let mut modules: [str] = [];
+        let mut errors: [str] = [];
+        let mut ni: int = 0;
+        while ni < len(names) {
+            let m: Module = sg_scan_file(names[ni], sg_join_path(stdlib, names[ni]));
+            if m.err != "" {
+                push(errors, sg_obj(["error", "module"], [sg_json_str(m.err), sg_json_str(names[ni])]));
+            } else {
+                push(modules, sg_module_json(m));
+            }
+            ni = ni + 1;
+        }
+        print("{\n \"errors\": ");
+        if len(errors) == 0 {
+            print("[]");
+        } else {
+            print("[\n");
+            let mut ei: int = 0;
+            while ei < len(errors) {
+                print("  " + sg_shift(errors[ei], 2));
+                if ei + 1 < len(errors) {
+                    print(",");
+                }
+                print("\n");
+                ei = ei + 1;
+            }
+            print(" ]");
+        }
+        print(",\n \"modules\": ");
+        if len(modules) == 0 {
+            print("[]");
+        } else {
+            print("[\n");
+            let mut mi: int = 0;
+            while mi < len(modules) {
+                print("  " + sg_shift(modules[mi], 2));
+                if mi + 1 < len(modules) {
+                    print(",");
+                }
+                print("\n");
+                mi = mi + 1;
+            }
+            print(" ]");
+        }
+        print("\n}\n");
+        return 0;
+    }
+    if !have_module || module == "" {
+        eprintln("qasida: signatures needs a module " + "name, --all, or --list");
+        return 2;
+    }
+    let direct: str = sg_join_path(cwd, module);
+    let mut path: str = "";
+    if file_exists(direct) && !is_dir(direct) {
+        path = direct;
+    } else {
+        let mut cand: str = module;
+        if !ends_with(cand, ".fg") {
+            cand = cand + ".fg";
+        }
+        let in_stdlib: str = sg_join_path(stdlib, cand);
+        if file_exists(in_stdlib) && !is_dir(in_stdlib) {
+            path = in_stdlib;
+        }
+    }
+    if path == "" {
+        eprintln("qasida: no stdlib module or file " + "named " + module);
+        return 1;
+    }
+    let m: Module = sg_scan_file(sg_basename(path), path);
+    if m.err != "" {
+        eprintln("qasida: error: " + m.err);
+        return 1;
+    }
+    println(sg_module_json(m));
+    return 0;
+}

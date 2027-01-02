@@ -14437,16 +14437,10 @@ fn mt_run_bespoke28(tag: str, mode: int, title: str, prog: str, expected: str, n
             + "from forge_lang.dispatch import _decide\n"
             + "print('dispatch_guide\\t' + _decide(['guide'])[0])\n"
             + "print('dispatch_sig\\t' + _decide(['signatures', 'result'])[0])\n"
-            + "from forge_lang.signatures import all_signatures\n"
-            + "all_data = all_signatures()\n"
-            + "print('all_errors\\t' + str(len(all_data['errors'])))\n"
-            + "print('all_modules\\t' + str(len(all_data['modules'])))\n"
-            + "print('all_fns\\t' + str(sum(len(m['functions']) for m in all_data['modules'])))\n"
-            + "srcgen = next(m for m in all_data['modules'] if m['module'] == 'srcgen.fg')\n"
-            + "print('srcgen_derive\\t' + str(any('sg_derive_all_text' in f for f in srcgen['functions'])))\n";
+            + "";
         let rp2: MtRes = mt_probe27(ctx, abs_root, scratch_abs, "blood_probe28.py", probe2, [abs_root, scratch_abs]);
-        let mut vals2: [str] = ["", "", "", "", "", "", ""];
-        let keys2: [str] = ["guide_lines", "dispatch_guide", "dispatch_sig", "all_errors", "all_modules", "all_fns", "srcgen_derive"];
+        let mut vals2: [str] = ["", "", ""];
+        let keys2: [str] = ["guide_lines", "dispatch_guide", "dispatch_sig"];
         let plines2: [str] = split(mt_trim(rp2.out), "\n");
         let mut pi2: int = 0;
         while pi2 < len(plines2) {
@@ -14497,9 +14491,12 @@ fn mt_run_bespoke28(tag: str, mode: int, title: str, prog: str, expected: str, n
         ctx = mt_check18(ctx, 0, "signatures list has result/srcgen", "signatures list has result/srcgen", mt_contains(rl2.out, "\"result.fg\"") && mt_contains(rl2.out, "\"srcgen.fg\"") && nmods2 > 100, mt_itoa(nmods2) + " modules");
         let ru2: MtRes = mt_forge12(ctx, scrub, "", ["signatures", "nosuchmodule"], "", 120);
         ctx = mt_check18(ctx, 0, "signatures unknown rc1", "signatures unknown rc1", ru2.rc == 1, "");
-        ctx = mt_check18(ctx, 0, "signatures all modules parse", "signatures all modules parse", vals2[3] == "0" && mt_parse_int12(vals2[4]) == nmods2, "errors=" + vals2[3] + " modules=" + vals2[4] + "/" + mt_itoa(nmods2));
-        ctx = mt_check18(ctx, 0, "signatures all function count", "signatures all function count", mt_parse_int12(vals2[5]) > 1000, vals2[5]);
-        ctx = mt_check18(ctx, 0, "signatures see derive generators", "signatures see derive generators", vals2[6] == "True", vals2[6]);
+        let ra2: MtRes = mt_forge12(ctx, scrub, "", ["signatures", "--all"], "", 600);
+        let all_mods2: int = mt_count28(ra2.out, "\"module\": \"");
+        let all_fns2: int = mt_count28(ra2.out, "\n    \"fn ") + mt_count28(ra2.out, "\n    \"extern fn ");
+        ctx = mt_check18(ctx, 0, "signatures all modules parse", "signatures all modules parse", ra2.rc == 0 && mt_contains(ra2.out, "\"errors\": []") && all_mods2 == nmods2, "modules=" + mt_itoa(all_mods2) + "/" + mt_itoa(nmods2));
+        ctx = mt_check18(ctx, 0, "signatures all function count", "signatures all function count", all_fns2 > 1000, mt_itoa(all_fns2));
+        ctx = mt_check18(ctx, 0, "signatures see derive generators", "signatures see derive generators", mt_contains(ra2.out, "sg_derive_all_text"), "");
         let gen_path2: str = scratch_abs + "/gen.fg";
         let _wg2: bool = write_file(gen_path2, prog);
         let rgen2: MtRes = mt_forge12(ctx, scrub, " --python", ["run", gen_path2], "", 120);

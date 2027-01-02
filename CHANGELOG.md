@@ -8,6 +8,30 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- forge_lang Qasida migration slice 5: machine-readable
+  stdlib signatures are Qasida.
+  `forge_lang/signatures.py` (145 lines) is deleted;
+  `forge_lang/tools_qasida/signatures.fg` is the
+  implementation behind `qasida signatures` (one
+  module, `--all`, `--list`), forwarded by the thin
+  CLI handler through the shared bootstrap launcher
+  (guide/lint/daemon/replay/seal/modelcheck/
+  releasekit pattern). Extraction is a structural
+  declaration scan in the gen_specs.fg shape:
+  tokenizer plus recursive descent over top-level
+  declarations, types/parameters/defaults/fn-type
+  rows re-rendered in parser/pretty canonical form,
+  bodies skipped by brace matching. The full `--all`
+  output is byte-identical to the Python
+  implementation for all 775 stdlib modules. Own
+  test `tests/test_signatures_qasida_v1.fg` pins the
+  exact pre-migration module/list/all output,
+  declaration-file JSON for every declaration kind,
+  flag precedence, and error paths (a non-UTF-8 file
+  now prints one stderr line and exits 1 instead of
+  a traceback; expansion-generated declarations are
+  a named limit, not silently listed).
+
 - forge_lang Qasida migration slice 4: release
   integrity and diagnostics are Qasida.
   `forge_lang/releasekit.py` (181 lines) is deleted;

@@ -1,0 +1,582 @@
+// Own test: Qasida signatures implementation parity.
+//
+// forge_lang slice 5 of the forge_lang Qasida migration
+// (docs/FORGE_LANG_QASIDA_MIGRATION.md): `qasida
+// signatures` (one module, --all, --list) moved from
+// forge_lang/signatures.py (deleted) to
+// forge_lang/tools_qasida/signatures.fg, behind the
+// thin CLI handler in forge_lang/cli.py. The Qasida
+// implementation is a structural declaration scan
+// (gen_specs.fg shape): tokenizer plus recursive
+// descent over top-level declarations, bodies skipped
+// by brace matching. This test pins the exact
+// pre-migration CLI behaviour (stdout and stderr
+// bytes, exit codes) for a stdlib module, --list,
+// --all (no errors, module/function counts, derive
+// generators visible), two declaration files covering
+// functions (generics, row, variadic, defaults,
+// extern, async, const, clauses), structs, enums,
+// traits, impls, aliases, newtypes, and imports
+// (duplicates kept), empty and broken files, unknown
+// module, missing argument, non-UTF-8 input (one
+// stderr line instead of a traceback), flag
+// precedence, and the dispatch route. Every expected
+// value below was captured from the Python
+// implementation before deletion; --all was also
+// byte-compared in full (775 modules) during the
+// slice. Run from the repo root with
+// `qasida test tests/test_signatures_qasida_v1.fg`,
+// through the selective runner, or directly as a
+// program.
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut v: int = n;
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    return out;
+}
+
+struct Res {
+    rc: int;
+    out: str;
+    err: str;
+}
+
+fn run_cli(scratch: str, tag: str,
+           argv: str) -> Res {
+    let out_path: str = scratch + "/" + tag + ".out";
+    let err_path: str = scratch + "/" + tag + ".err";
+    let rc: int = run_command(
+        "python3 forge.py --python " + argv
+        + " > " + out_path + " 2> " + err_path);
+    return Res {
+        rc: rc,
+        out: read_file(out_path),
+        err: read_file(err_path)
+    };
+}
+
+fn run_dispatch(scratch: str, tag: str,
+                argv: str) -> Res {
+    let out_path: str = scratch + "/" + tag + ".out";
+    let err_path: str = scratch + "/" + tag + ".err";
+    let rc: int = run_command(
+        "python3 forge.py " + argv
+        + " > " + out_path + " 2> " + err_path);
+    return Res {
+        rc: rc,
+        out: read_file(out_path),
+        err: read_file(err_path)
+    };
+}
+
+fn check(name: str, cond: bool, detail: str) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name + ": " + detail);
+    return 1;
+}
+
+fn contains(s: str, sub: str) -> bool {
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn count_sub(s: str, sub: str) -> int {
+    let mut n: int = 0;
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub {
+            n = n + 1;
+            i = i + len(sub);
+        } else {
+            i = i + 1;
+        }
+    }
+    return n;
+}
+
+fn test_signatures_qasida_v1() -> bool {
+    let scratch: str = "/tmp/qasida_signatures_test_"
+        + itoa(clock_micros());
+    let _mk: int = run_command("mkdir -p " + scratch);
+    let mut fails: int = 0;
+
+    let r1: Res = run_cli(scratch, "result",
+        "signatures result");
+    fails = fails + check("result exact",
+        r1.rc == 0 && r1.err == "" && r1.out
+            == "{\n"
+            + " \"aliases\": [],\n"
+            + " \"enums\": [],\n"
+            + " \"functions\": [\n"
+            + "  \"fn result_is_digit(c: str) -> bool\",\n"
+            + "  \"fn result_value_or<T, E>(r: Result<T, E>, fallback: T) -> T\",\n"
+            + "  \"fn try_parse_float(s: str) -> Result<float, str>\",\n"
+            + "  \"fn try_parse_int(s: str) -> Result<int, str>\"\n"
+            + " ],\n"
+            + " \"impls\": [],\n"
+            + " \"imports\": [],\n"
+            + " \"module\": \"result.fg\",\n"
+            + " \"newtypes\": [],\n"
+            + " \"structs\": [\n"
+            + "  {\n"
+            + "   \"fields\": [\n"
+            + "    \"ok: bool\",\n"
+            + "    \"value: T\",\n"
+            + "    \"error: E\"\n"
+            + "   ],\n"
+            + "   \"name\": \"Result\",\n"
+            + "   \"signature\": \"struct Result<T, E> { ok: bool; value: T; error: E }\"\n"
+            + "  }\n"
+            + " ],\n"
+            + " \"traits\": []\n"
+            + "}\n"
+            + "",
+        r1.out + r1.err);
+
+    let r1b: Res = run_cli(scratch, "resultfg",
+        "signatures result.fg");
+    fails = fails + check("result.fg form identical",
+        r1b.rc == 0 && r1b.out == r1.out, r1b.err);
+
+    let r1c: Res = run_dispatch(scratch, "dispatch",
+        "signatures result");
+    fails = fails + check("dispatch route identical",
+        r1c.rc == 0 && r1c.out == r1.out, r1c.err);
+
+    let r2: Res = run_cli(scratch, "list",
+        "signatures --list");
+    let nmods: int = count_sub(r2.out, ".fg\"");
+    fails = fails + check("list shape",
+        r2.rc == 0 && r2.err == ""
+            && contains(r2.out, "\"result.fg\"")
+            && contains(r2.out, "\"srcgen.fg\"")
+            && nmods > 100,
+        itoa(nmods) + " modules");
+
+    let r3: Res = run_cli(scratch, "all",
+        "signatures --all");
+    let all_mods: int = count_sub(r3.out,
+        "\"module\": \"");
+    let all_fns: int = count_sub(r3.out, "\n    \"fn ")
+        + count_sub(r3.out, "\n    \"extern fn ");
+    fails = fails + check("all no errors, all modules",
+        r3.rc == 0 && r3.err == ""
+            && contains(r3.out, "\"errors\": []")
+            && all_mods == nmods,
+        itoa(all_mods) + "/" + itoa(nmods));
+    fails = fails + check("all function count",
+        all_fns > 1000, itoa(all_fns));
+    fails = fails + check("all sees derive generators",
+        contains(r3.out, "sg_derive_all_text"), "");
+
+    let r4: Res = run_cli(scratch, "precedence",
+        "signatures result --list --all");
+    fails = fails + check("list beats all and module",
+        r4.rc == 0 && r4.out == r2.out, r4.err);
+
+    let probe1: str = scratch + "/probe1.fg";
+    let _w1: bool = write_file(probe1,
+        "import \"result.fg\";\n"
+            + "import \"aaa.fg\";\n"
+            + "import \"result.fg\";\n"
+            + "\n"
+            + "fn alpha(x: int, mut y: [str], z: int = 1 + 2, w: str = \"hi there\") -> int {\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn beta<T, U>(v: T, f: fn(T) -> U row R) -> U row R {\n"
+            + "    return f(v);\n"
+            + "}\n"
+            + "fn gamma(xs: ...int) -> int {\n"
+            + "    return len(xs);\n"
+            + "}\n"
+            + "fn delta() -> void {\n"
+            + "}\n"
+            + "fn epsilon() -> int\n"
+            + "    requires true\n"
+            + "    ensures result > 0\n"
+            + "    effect total\n"
+            + "{\n"
+            + "    return 1;\n"
+            + "}\n"
+            + "extern fn zeta(fd: int) -> int;\n"
+            + "async fn eta() -> int {\n"
+            + "    return 1;\n"
+            + "}\n"
+            + "const fn theta(x: int) -> int {\n"
+            + "    return x;\n"
+            + "}\n"
+            + "struct Point {\n"
+            + "    x: int;\n"
+            + "    y: float;\n"
+            + "    name: str;\n"
+            + "    cb: fn(int) -> bool;\n"
+            + "}\n"
+            + "struct Pair<T> { first: T; second: T; }\n"
+            + "enum Shape {\n"
+            + "    Circle(float),\n"
+            + "    Rect(float),\n"
+            + "    Unit\n"
+            + "}\n"
+            + "enum Colour<T> { Some(T), None }\n"
+            + "trait Drawable {\n"
+            + "    fn draw(self) -> str;\n"
+            + "    fn area(self) -> float;\n"
+            + "}\n"
+            + "trait Sized {\n"
+            + "    fn size(self) -> int {\n"
+            + "        return 1;\n"
+            + "    }\n"
+            + "}\n"
+            + "impl Drawable for Point {\n"
+            + "    fn draw(self: Point) -> str {\n"
+            + "        return \"p\";\n"
+            + "    }\n"
+            + "    fn area(self: Point) -> float {\n"
+            + "        return 0.0;\n"
+            + "    }\n"
+            + "}\n"
+            + "impl Point {\n"
+            + "    fn norm(self: Point) -> float {\n"
+            + "        return 0.0;\n"
+            + "    }\n"
+            + "}\n"
+            + "type Name = str;\n"
+            + "type Ints = [int];\n"
+            + "newtype UserId = int;\n"
+            + "newtype Email = str;\n"
+            + "const LIMIT: int = 10;\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "");
+    let r5: Res = run_cli(scratch, "probe1",
+        "signatures " + probe1);
+    fails = fails + check("declaration file exact",
+        r5.rc == 0 && r5.err == "" && r5.out
+            == "{\n"
+            + " \"aliases\": [\n"
+            + "  {\n"
+            + "   \"name\": \"Ints\",\n"
+            + "   \"signature\": \"type Ints = [int]\"\n"
+            + "  },\n"
+            + "  {\n"
+            + "   \"name\": \"Name\",\n"
+            + "   \"signature\": \"type Name = str\"\n"
+            + "  }\n"
+            + " ],\n"
+            + " \"enums\": [\n"
+            + "  {\n"
+            + "   \"name\": \"Colour\",\n"
+            + "   \"signature\": \"enum Colour<T> { Some(T), None }\",\n"
+            + "   \"variants\": [\n"
+            + "    \"Some(T)\",\n"
+            + "    \"None\"\n"
+            + "   ]\n"
+            + "  },\n"
+            + "  {\n"
+            + "   \"name\": \"Shape\",\n"
+            + "   \"signature\": \"enum Shape { Circle(float), Rect(float), Unit }\",\n"
+            + "   \"variants\": [\n"
+            + "    \"Circle(float)\",\n"
+            + "    \"Rect(float)\",\n"
+            + "    \"Unit\"\n"
+            + "   ]\n"
+            + "  }\n"
+            + " ],\n"
+            + " \"functions\": [\n"
+            + "  \"extern fn zeta(fd: int) -> int\",\n"
+            + "  \"fn alpha(x: int, mut y: [str], z: int = 1 + 2, w: str = \\\"hi there\\\") -> int\",\n"
+            + "  \"fn beta<T, U>(v: T, f: fn(T) -> U row R) -> U row R\",\n"
+            + "  \"fn delta()\",\n"
+            + "  \"fn epsilon() -> int\",\n"
+            + "  \"fn eta() -> Generator<int>\",\n"
+            + "  \"fn gamma(xs: ...int) -> int\",\n"
+            + "  \"fn main() -> int\",\n"
+            + "  \"fn theta(x: int) -> int\"\n"
+            + " ],\n"
+            + " \"impls\": [\n"
+            + "  {\n"
+            + "   \"methods\": [\n"
+            + "    \"fn area(self: Point) -> float\",\n"
+            + "    \"fn draw(self: Point) -> str\"\n"
+            + "   ],\n"
+            + "   \"signature\": \"impl Drawable for Point\"\n"
+            + "  },\n"
+            + "  {\n"
+            + "   \"methods\": [\n"
+            + "    \"fn norm(self: Point) -> float\"\n"
+            + "   ],\n"
+            + "   \"signature\": \"impl Point\"\n"
+            + "  }\n"
+            + " ],\n"
+            + " \"imports\": [\n"
+            + "  \"aaa.fg\",\n"
+            + "  \"result.fg\",\n"
+            + "  \"result.fg\"\n"
+            + " ],\n"
+            + " \"module\": \"probe1.fg\",\n"
+            + " \"newtypes\": [\n"
+            + "  {\n"
+            + "   \"name\": \"Email\",\n"
+            + "   \"signature\": \"newtype Email(str)\"\n"
+            + "  },\n"
+            + "  {\n"
+            + "   \"name\": \"UserId\",\n"
+            + "   \"signature\": \"newtype UserId(int)\"\n"
+            + "  }\n"
+            + " ],\n"
+            + " \"structs\": [\n"
+            + "  {\n"
+            + "   \"fields\": [\n"
+            + "    \"first: T\",\n"
+            + "    \"second: T\"\n"
+            + "   ],\n"
+            + "   \"name\": \"Pair\",\n"
+            + "   \"signature\": \"struct Pair<T> { first: T; second: T }\"\n"
+            + "  },\n"
+            + "  {\n"
+            + "   \"fields\": [\n"
+            + "    \"x: int\",\n"
+            + "    \"y: float\",\n"
+            + "    \"name: str\",\n"
+            + "    \"cb: fn(int) -> bool\"\n"
+            + "   ],\n"
+            + "   \"name\": \"Point\",\n"
+            + "   \"signature\": \"struct Point { x: int; y: float; name: str; cb: fn(int) -> bool }\"\n"
+            + "  }\n"
+            + " ],\n"
+            + " \"traits\": [\n"
+            + "  {\n"
+            + "   \"methods\": [\n"
+            + "    \"fn area() -> float\",\n"
+            + "    \"fn draw() -> str\"\n"
+            + "   ],\n"
+            + "   \"name\": \"Drawable\",\n"
+            + "   \"signature\": \"trait Drawable\"\n"
+            + "  },\n"
+            + "  {\n"
+            + "   \"methods\": [\n"
+            + "    \"fn size() -> int\"\n"
+            + "   ],\n"
+            + "   \"name\": \"Sized\",\n"
+            + "   \"signature\": \"trait Sized\"\n"
+            + "  }\n"
+            + " ]\n"
+            + "}\n"
+            + "",
+        r5.out + r5.err);
+
+    let probe2: str = scratch + "/probe2.fg";
+    let _w2: bool = write_file(probe2,
+        "fn spaced ( x : [ int ] , y : Result < int , str > ) -> ( int , str ) {\n"
+            + "    return (x[0], \"a\");\n"
+            + "}\n"
+            + "fn defaults(a: int = -5, b: float = 1.50, c: bool = true, d: int = (2 * 3) + 4, e: str = \"a\\nb\\\"c\\\\d\", f: int = 0x10) -> int {\n"
+            + "    return a;\n"
+            + "}\n"
+            + "fn types(a: readonly [int], b: [int; 3], c: opaque Drawable, d: fn(int, str) -> bool) -> str {\n"
+            + "    return \"x\";\n"
+            + "}\n"
+            + "fn clauses(x: int) -> int\n"
+            + "    requires x > 0\n"
+            + "    ensures result > 0\n"
+            + "    effect total\n"
+            + "    capabilities none\n"
+            + "    needs { fs }\n"
+            + "    fails { IoError }\n"
+            + "    assurance checked\n"
+            + "{\n"
+            + "    return x;\n"
+            + "}\n"
+            + "fn rowfn<T, row R>(f: fn(T) -> T row R, v: T) -> T row R {\n"
+            + "    return f(v);\n"
+            + "}\n"
+            + "fn needsfn(x: int) -> int needs { fs, clock } {\n"
+            + "    return x;\n"
+            + "}\n"
+            + "struct Inv {\n"
+            + "    x: int;\n"
+            + "    invariant x > 0;\n"
+            + "}\n"
+            + "struct Empty {\n"
+            + "}\n"
+            + "enum EmptyEnum {\n"
+            + "}\n"
+            + "type Month = int where self >= 1 && self <= 12;\n"
+            + "type FnAlias = fn(int) -> bool;\n"
+            + "newtype Ids = [int];\n"
+            + "trait WithParams {\n"
+            + "    fn combine(self, other: int, scale: float) -> int;\n"
+            + "    fn name(self) -> str;\n"
+            + "}\n"
+            + "fn main() -> int {\n"
+            + "    return 0;\n"
+            + "}\n"
+            + "");
+    let r6: Res = run_cli(scratch, "probe2",
+        "signatures " + probe2);
+    fails = fails + check("types clauses defaults exact",
+        r6.rc == 0 && r6.err == "" && r6.out
+            == "{\n"
+            + " \"aliases\": [\n"
+            + "  {\n"
+            + "   \"name\": \"FnAlias\",\n"
+            + "   \"signature\": \"type FnAlias = fn(int) -> bool\"\n"
+            + "  },\n"
+            + "  {\n"
+            + "   \"name\": \"Month\",\n"
+            + "   \"signature\": \"type Month = int\"\n"
+            + "  }\n"
+            + " ],\n"
+            + " \"enums\": [\n"
+            + "  {\n"
+            + "   \"name\": \"EmptyEnum\",\n"
+            + "   \"signature\": \"enum EmptyEnum {  }\",\n"
+            + "   \"variants\": []\n"
+            + "  }\n"
+            + " ],\n"
+            + " \"functions\": [\n"
+            + "  \"fn clauses(x: int) -> int\",\n"
+            + "  \"fn defaults(a: int = -5, b: float = 1.5, c: bool = true, d: int = 2 * 3 + 4, e: str = \\\"a\\\\nb\\\\\\\"c\\\\\\\\d\\\", f: int = 16) -> int\",\n"
+            + "  \"fn main() -> int\",\n"
+            + "  \"fn needsfn(x: int) -> int\",\n"
+            + "  \"fn rowfn<T, row R>(f: fn(T) -> T row R, v: T) -> T row R\",\n"
+            + "  \"fn spaced(x: [int], y: Result<int, str>) -> (int, str)\",\n"
+            + "  \"fn types(a: readonly [int], b: [int; 3], c: opaque Drawable, d: fn(int, str) -> bool) -> str\"\n"
+            + " ],\n"
+            + " \"impls\": [],\n"
+            + " \"imports\": [],\n"
+            + " \"module\": \"probe2.fg\",\n"
+            + " \"newtypes\": [\n"
+            + "  {\n"
+            + "   \"name\": \"Ids\",\n"
+            + "   \"signature\": \"newtype Ids([int])\"\n"
+            + "  }\n"
+            + " ],\n"
+            + " \"structs\": [\n"
+            + "  {\n"
+            + "   \"fields\": [],\n"
+            + "   \"name\": \"Empty\",\n"
+            + "   \"signature\": \"struct Empty {  }\"\n"
+            + "  },\n"
+            + "  {\n"
+            + "   \"fields\": [\n"
+            + "    \"x: int\"\n"
+            + "   ],\n"
+            + "   \"name\": \"Inv\",\n"
+            + "   \"signature\": \"struct Inv { x: int }\"\n"
+            + "  }\n"
+            + " ],\n"
+            + " \"traits\": [\n"
+            + "  {\n"
+            + "   \"methods\": [\n"
+            + "    \"fn combine(other: int, scale: float) -> int\",\n"
+            + "    \"fn name() -> str\"\n"
+            + "   ],\n"
+            + "   \"name\": \"WithParams\",\n"
+            + "   \"signature\": \"trait WithParams\"\n"
+            + "  }\n"
+            + " ]\n"
+            + "}\n"
+            + "",
+        r6.out + r6.err);
+
+    let empty: str = scratch + "/empty.fg";
+    let _w3: bool = write_file(empty, "");
+    let r7: Res = run_cli(scratch, "empty",
+        "signatures " + empty);
+    fails = fails + check("empty file exact",
+        r7.rc == 0 && r7.err == "" && r7.out
+            == "{\n \"aliases\": [],\n"
+            + " \"enums\": [],\n"
+            + " \"functions\": [],\n"
+            + " \"impls\": [],\n"
+            + " \"imports\": [],\n"
+            + " \"module\": \"empty.fg\",\n"
+            + " \"newtypes\": [],\n"
+            + " \"structs\": [],\n"
+            + " \"traits\": []\n}\n",
+        r7.out + r7.err);
+
+    let r8: Res = run_cli(scratch, "unknown",
+        "signatures nosuchmodule");
+    fails = fails + check("unknown module exact",
+        r8.rc == 1 && r8.out == "" && r8.err
+            == "qasida: no stdlib module or file "
+            + "named nosuchmodule\n",
+        r8.out + r8.err);
+
+    let r9: Res = run_cli(scratch, "noarg",
+        "signatures");
+    fails = fails + check("missing argument exact",
+        r9.rc == 2 && r9.out == "" && r9.err
+            == "qasida: signatures needs a module "
+            + "name, --all, or --list\n",
+        r9.out + r9.err);
+
+    let broken: str = scratch + "/broken.fg";
+    let _w4: bool = write_file(broken,
+        "fn broken( {\n");
+    let r10: Res = run_cli(scratch, "broken",
+        "signatures " + broken);
+    fails = fails + check("broken declaration exact",
+        r10.rc == 1 && r10.out == "" && r10.err
+            == "qasida: error: 1:12: expected a "
+            + "name, got '{'\n",
+        r10.out + r10.err);
+
+    let badutf: str = scratch + "/badutf.fg";
+    let _w5: int = run_command(
+        "printf '\\303\\050 fn x() {}' > "
+        + badutf);
+    let r11: Res = run_cli(scratch, "badutf",
+        "signatures " + badutf);
+    fails = fails + check("non-utf8 one line",
+        r11.rc == 1 && r11.out == ""
+            && contains(r11.err,
+                "qasida: error: invalid UTF-8 in "),
+        r11.out + r11.err);
+
+    let r12: Res = run_cli(scratch, "dir",
+        "signatures forge_lang/stdlib");
+    fails = fails + check("directory exact",
+        r12.rc == 1 && r12.out == "" && r12.err
+            == "qasida: no stdlib module or file "
+            + "named forge_lang/stdlib\n",
+        r12.out + r12.err);
+
+    fails = fails + check("python module deleted",
+        !file_exists("forge_lang/signatures.py"),
+        "forge_lang/signatures.py still exists");
+    fails = fails + check("qasida implementation present",
+        file_exists(
+            "forge_lang/tools_qasida/signatures.fg"),
+        "forge_lang/tools_qasida/signatures.fg missing");
+
+    let _rm: int = run_command("rm -rf " + scratch);
+    if fails == 0 {
+        println("test_signatures_qasida_v1: all passed");
+        return true;
+    }
+    println("test_signatures_qasida_v1: failures above");
+    return false;
+}
+
+fn main() -> int {
+    if test_signatures_qasida_v1() { return 0; }
+    return 1;
+}

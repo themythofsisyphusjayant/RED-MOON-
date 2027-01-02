@@ -56,11 +56,11 @@ import os
 CORE_COMMANDS = ("check", "emit", "run", "build")
 DEFERRED_COMMANDS = ("fmt", "doc", "lsp", "mcp", "graph", "verify", "repl", "pkg", "test", "stack",
                      "emit-big32", "emit-cuda", "emit-wasm", "expand",
-                     # Blood steal (26 Dec 2026): signatures
-                     # is Python-only tooling in v1, hosted
-                     # deferred. Guide, replay, and
-                     # modelcheck are implemented in Qasida
-                     # (tools_qasida/guide.fg, replay.fg,
+                     # Blood steal (26 Dec 2026): guide,
+                     # signatures, replay, and modelcheck
+                     # are implemented in Qasida
+                     # (tools_qasida/guide.fg,
+                     # signatures.fg, replay.fg,
                      # modelcheck.fg); dispatch routes to
                      # the thin Python launcher/handler.
                      "guide", "signatures", "modelcheck", "replay",
