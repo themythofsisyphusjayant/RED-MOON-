@@ -1,0 +1,78 @@
+// Library daily-ten 2 Jan 2027: htmlescape v1 (tests/test_htmlescape_v1.fg).
+// Pure Qasida in forge_lang/stdlib/htmlescape.fg: HTML escaping and unescaping of five entities.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20270102/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 1 Jan batch.
+//
+// Converted from tests/test_htmlescape_v1.py (127 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_htmlescape_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_htmlescape_v1() -> bool {
+    return mt_run(
+        "htmlescape", "examples/htmlescape_demo.fg",
+        "&lt;a &amp; b&gt;\n"
+            + "<a & b>\n"
+            + "&quot;x&quot;\n"
+            + "true\n"
+            + "false\n",
+        [
+        "escape apostrophe",
+        "unescape quot",
+        "escape plain"
+    ],
+        [
+        "import \"htmlescape.fg\";\n"
+            + "fn main() {\n"
+            + "  println(htmlescape_escape(\"it's\"));\n"
+            + "}\n",
+        "import \"htmlescape.fg\";\n"
+            + "fn main() {\n"
+            + "  println(htmlescape_unescape(\"&quot;hi&quot;\"));\n"
+            + "}\n",
+        "import \"htmlescape.fg\";\n"
+            + "fn main() {\n"
+            + "  println(htmlescape_escape(\"abc\"));\n"
+            + "}\n"
+    ],
+        [
+        "it&#39;s\n",
+        "\"hi\"\n",
+        "abc\n"
+    ],
+        [
+        "unescape unknown",
+        "unescape bare amp",
+        "unescape no semicolon"
+    ],
+        [
+        "import \"htmlescape.fg\";\n"
+            + "fn main() {\n"
+            + "  println(htmlescape_unescape(\"&nbsp;\"));\n"
+            + "}\n",
+        "import \"htmlescape.fg\";\n"
+            + "fn main() {\n"
+            + "  println(htmlescape_unescape(\"a & b\"));\n"
+            + "}\n",
+        "import \"htmlescape.fg\";\n"
+            + "fn main() {\n"
+            + "  println(htmlescape_unescape(\"&amp\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/htmlescape.fg",
+        "examples/htmlescape_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_htmlescape_v1() { return 0; }
+    return 1;
+}

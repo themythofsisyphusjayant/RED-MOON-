@@ -1,0 +1,78 @@
+// Library daily-ten 2 Jan 2027: latlon v1 (tests/test_latlon_v1.fg).
+// Pure Qasida in forge_lang/stdlib/latlon.fg: latitude/longitude microdegree validation, format, parse.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20270102/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 1 Jan batch.
+//
+// Converted from tests/test_latlon_v1.py (127 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_latlon_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_latlon_v1() -> bool {
+    return mt_run(
+        "latlon", "examples/latlon_demo.fg",
+        "40.712800 N\n"
+            + "74.006000 W\n"
+            + "40712800\n"
+            + "true\n"
+            + "false\n",
+        [
+        "parse negative",
+        "format zero lat",
+        "lon min valid"
+    ],
+        [
+        "import \"latlon.fg\";\n"
+            + "fn main() {\n"
+            + "  println(latlon_parse_micro(\"-0.5\"));\n"
+            + "}\n",
+        "import \"latlon.fg\";\n"
+            + "fn main() {\n"
+            + "  println(latlon_format_lat(0));\n"
+            + "}\n",
+        "import \"latlon.fg\";\n"
+            + "fn main() {\n"
+            + "  println(latlon_valid_lon_micro(0 - 180000000));\n"
+            + "}\n"
+    ],
+        [
+        "-500000\n",
+        "0.000000 N\n",
+        "true\n"
+    ],
+        [
+        "lat too large",
+        "lon too small",
+        "parse too precise"
+    ],
+        [
+        "import \"latlon.fg\";\n"
+            + "fn main() {\n"
+            + "  println(latlon_format_lat(90000001));\n"
+            + "}\n",
+        "import \"latlon.fg\";\n"
+            + "fn main() {\n"
+            + "  println(latlon_format_lon(0 - 180000001));\n"
+            + "}\n",
+        "import \"latlon.fg\";\n"
+            + "fn main() {\n"
+            + "  println(latlon_parse_micro(\"1.1234567\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/latlon.fg",
+        "examples/latlon_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_latlon_v1() { return 0; }
+    return 1;
+}

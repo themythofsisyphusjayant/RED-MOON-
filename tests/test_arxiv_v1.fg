@@ -1,0 +1,79 @@
+// Library daily-ten 2 Jan 2027: arxiv v1 (tests/test_arxiv_v1.fg).
+// Pure Qasida in forge_lang/stdlib/arxiv.fg: arXiv new-style identifier validation and fields.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20270102/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 1 Jan batch.
+//
+// Converted from tests/test_arxiv_v1.py (127 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_arxiv_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_arxiv_v1() -> bool {
+    return mt_run(
+        "arxiv", "examples/arxiv_demo.fg",
+        "true\n"
+            + "2017\n"
+            + "6\n"
+            + "3762\n"
+            + "5\n"
+            + "false\n",
+        [
+        "normalize prefix",
+        "version none",
+        "first new id"
+    ],
+        [
+        "import \"arxiv.fg\";\n"
+            + "fn main() {\n"
+            + "  println(arxiv_normalize(\"arXiv:1706.03762\"));\n"
+            + "}\n",
+        "import \"arxiv.fg\";\n"
+            + "fn main() {\n"
+            + "  println(arxiv_version(\"1706.03762\"));\n"
+            + "}\n",
+        "import \"arxiv.fg\";\n"
+            + "fn main() {\n"
+            + "  println(arxiv_valid(\"0704.0001\"));\n"
+            + "}\n"
+    ],
+        [
+        "1706.03762\n",
+        "0\n",
+        "true\n"
+    ],
+        [
+        "year bad month",
+        "sequence garbage",
+        "version zero"
+    ],
+        [
+        "import \"arxiv.fg\";\n"
+            + "fn main() {\n"
+            + "  println(arxiv_year(\"1713.03762\"));\n"
+            + "}\n",
+        "import \"arxiv.fg\";\n"
+            + "fn main() {\n"
+            + "  println(arxiv_sequence(\"not-an-id\"));\n"
+            + "}\n",
+        "import \"arxiv.fg\";\n"
+            + "fn main() {\n"
+            + "  println(arxiv_version(\"1706.03762v0\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/arxiv.fg",
+        "examples/arxiv_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_arxiv_v1() { return 0; }
+    return 1;
+}

@@ -1,0 +1,375 @@
+// Own test: Qasida releasekit implementation parity.
+//
+// forge_lang slice 4 of the forge_lang Qasida migration
+// (docs/FORGE_LANG_QASIDA_MIGRATION.md): explain, the
+// HMAC-signed seal paths, and the fixpoint compare
+// moved from forge_lang/releasekit.py (deleted) to
+// forge_lang/tools_qasida/releasekit.fg, behind the
+// thin CLI handlers in forge_lang/cli.py. This test
+// pins the exact pre-migration CLI behaviour (stdout
+// and stderr bytes, exit codes, .sig file bytes) for
+// explain known/lowercase/padded/unknown, sign and
+// verify clean, wrong key, tamper, no signature,
+// duplicate/CRLF .sig fields, a long binary key over
+// binary data (HMAC key hashing), fixpoint identical/
+// differs/prefix, missing artifact/key/other,
+// directory artifact/key, empty key, and the dispatch
+// routes (fixpoint included: it routed to the hosted
+// checker before this slice and was rejected there).
+// Every expected value below was captured from the
+// Python implementation before deletion. Run from the
+// repo root with
+// `qasida test tests/test_releasekit_qasida_v1.fg`,
+// through the selective runner, or directly as a
+// program.
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut v: int = n;
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    return out;
+}
+
+struct Res {
+    rc: int;
+    out: str;
+    err: str;
+}
+
+fn run_cli(scratch: str, tag: str,
+           argv: str) -> Res {
+    let out_path: str = scratch + "/" + tag + ".out";
+    let err_path: str = scratch + "/" + tag + ".err";
+    let rc: int = run_command(
+        "python3 forge.py --python " + argv
+        + " > " + out_path + " 2> " + err_path);
+    return Res {
+        rc: rc,
+        out: read_file(out_path),
+        err: read_file(err_path)
+    };
+}
+
+fn run_dispatch(scratch: str, tag: str,
+                argv: str) -> Res {
+    let out_path: str = scratch + "/" + tag + ".out";
+    let err_path: str = scratch + "/" + tag + ".err";
+    let rc: int = run_command(
+        "python3 forge.py " + argv
+        + " > " + out_path + " 2> " + err_path);
+    return Res {
+        rc: rc,
+        out: read_file(out_path),
+        err: read_file(err_path)
+    };
+}
+
+fn check(name: str, cond: bool, detail: str) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name + ": " + detail);
+    return 1;
+}
+
+fn test_releasekit_qasida_v1() -> bool {
+    let scratch: str = "/tmp/qasida_releasekit_test_"
+        + itoa(clock_micros());
+    let _mk: int = run_command("mkdir -p " + scratch);
+    let mut fails: int = 0;
+    let known: str = "E000, E001, E101, E102, E201, "
+        + "E202, E203, E204, E205, E301, E302, E303, "
+        + "E401, E402, E403, E501, E502, E503, E504, "
+        + "E505, E506, E507, E601, E701, E801, E901, "
+        + "W001, W002, W003, W004, W005, W006";
+
+    let r1: Res = run_cli(scratch, "explain",
+        "explain E201");
+    fails = fails + check("explain exact",
+        r1.rc == 0 && r1.err == "" && r1.out
+            == "E201: undefined variable\n"
+            + "Why: The name is not declared in this "
+            + "scope.\n"
+            + "Fix: Check spelling, declare it before "
+            + "use, or add the import.\n",
+        r1.out + r1.err);
+
+    let r2: Res = run_cli(scratch, "explainpad",
+        "explain ' e102 '");
+    fails = fails + check("explain padded lowercase",
+        r2.rc == 0 && r2.err == "" && r2.out
+            == "E102: syntax error\n"
+            + "Why: The parser expected a different "
+            + "token.\n"
+            + "Fix: Compare the line with the grammar; "
+            + "check brackets and semicolons.\n",
+        r2.out + r2.err);
+
+    let r3: Res = run_cli(scratch, "explainunknown",
+        "explain E999");
+    fails = fails + check("explain unknown exact",
+        r3.rc == 1 && r3.out == "" && r3.err
+            == "qasida: no explanation for E999; "
+            + "known: " + known + "\n",
+        r3.out + r3.err);
+
+    let r3b: Res = run_dispatch(scratch,
+        "explaindispatch", "explain W006");
+    fails = fails + check("explain dispatch route",
+        r3b.rc == 0 && r3b.err == "" && r3b.out
+            == "W006: mut never written (warning)\n"
+            + "Why: A let mut binding is never written "
+            + "after declaration.\n"
+            + "Fix: Drop 'mut', or write to the "
+            + "binding.\n",
+        r3b.out + r3b.err);
+
+    let art: str = scratch + "/app.bin";
+    let key: str = scratch + "/key.txt";
+    let wrong: str = scratch + "/wrong.txt";
+    let _wa: bool = write_file(art,
+        "qasida-release-bytes");
+    let _wk: bool = write_file(key, "  test-key\n");
+    let _ww: bool = write_file(wrong, "wrong-key");
+    let digest16: str = "267f7beaec3184a0";
+    let sig: str = "sha256=" + digest16
+        + "b7db258bdfc2e79b7b35d26dcf423cef0343434"
+        + "fe0ad359e\nsize=20\n"
+        + "hmac=860d2e01d29a1e1fc8ec60daf35c490dc"
+        + "31d4b3f6ce9cf1074f90d5d3309a75d\n";
+
+    let r4: Res = run_cli(scratch, "sign",
+        "check --seal --sign-key " + key + " " + art);
+    fails = fails + check("sign exact output",
+        r4.rc == 0 && r4.err == "" && r4.out
+            == "signed: " + art + " size=20 sha256="
+            + digest16 + "...\n",
+        r4.out + r4.err);
+    fails = fails + check("sig file exact bytes",
+        read_file(art + ".sig") == sig,
+        read_file(art + ".sig"));
+
+    let r5: Res = run_cli(scratch, "verify",
+        "check --verify-seal --sign-key " + key
+        + " " + art);
+    fails = fails + check("verify clean exact",
+        r5.rc == 0 && r5.err == "" && r5.out
+            == "size=20 sha256=" + digest16 + "...\n"
+            + "signature: VERIFIED\n",
+        r5.out + r5.err);
+
+    let r6: Res = run_cli(scratch, "wrongkey",
+        "check --verify-seal --sign-key " + wrong
+        + " " + art);
+    fails = fails + check("wrong key exact stderr",
+        r6.rc == 1 && r6.out == "" && r6.err
+            == "size=20 sha256=" + digest16 + "...\n"
+            + "signature: INVALID\n",
+        r6.out + r6.err);
+
+    let _wt: bool = write_file(art,
+        "Qasida-release-bytes");
+    let r7: Res = run_cli(scratch, "tamper",
+        "check --verify-seal --sign-key " + key
+        + " " + art);
+    fails = fails + check("tamper exact stderr",
+        r7.rc == 1 && r7.out == "" && starts_with(
+            r7.err, "size=20 sha256=")
+            && ends_with(r7.err,
+                "signature: INVALID\n"),
+        r7.out + r7.err);
+    let _wr: bool = write_file(art,
+        "qasida-release-bytes");
+
+    let nosig: str = scratch + "/nosig.bin";
+    let _wn: bool = write_file(nosig, "stage");
+    let r8: Res = run_cli(scratch, "nosig",
+        "check --verify-seal --sign-key " + key
+        + " " + nosig);
+    fails = fails + check("no signature exact",
+        r8.rc == 1 && r8.out == "" && r8.err
+            == "size=5 sha256=c7ff6dcd94d7161e...\n"
+            + "signature: none (run --seal "
+            + "--sign-key first)\n",
+        r8.out + r8.err);
+
+    let _wc: bool = write_file(art + ".sig",
+        "sha256=deadbeef\n"
+        + substr(sig, 0, len(sig) - 1) + "\r\n");
+    let r9: Res = run_cli(scratch, "dupcrlf",
+        "check --verify-seal --sign-key " + key
+        + " " + art);
+    fails = fails + check("duplicate field last wins crlf",
+        r9.rc == 0 && r9.out == r5.out,
+        r9.out + r9.err);
+
+    // Long binary key (99 bytes, hashed by HMAC)
+    // over binary data: exact .sig bytes captured
+    // from the Python implementation.
+    let bin: str = scratch + "/bin.dat";
+    let mut bb: [int] = [];
+    let mut i: int = 0;
+    while i < 768 {
+        push(bb, i % 256);
+        i = i + 1;
+    }
+    let _wb: bool = write_bytes(bin, bb);
+    let longkey: str = scratch + "/longkey";
+    let mut kb: [int] = [];
+    i = 1;
+    while i < 100 {
+        push(kb, i);
+        i = i + 1;
+    }
+    push(kb, 10);
+    let _wl: bool = write_bytes(longkey, kb);
+    let r10: Res = run_cli(scratch, "longkey",
+        "check --seal --sign-key " + longkey
+        + " " + bin);
+    fails = fails + check("long binary key exact sig",
+        r10.rc == 0 && r10.out
+            == "signed: " + bin + " size=768 sha256="
+            + "f3a25aa93aa2fbba...\n"
+            && read_file(bin + ".sig")
+            == "sha256=f3a25aa93aa2fbba28d79260535b"
+            + "bd6a5eb0fc1c24a8b0f04e12b484c1dfe363\n"
+            + "size=768\n"
+            + "hmac=9155564f9dca9b1beda79d95445f7e"
+            + "355dc26417269bc35ce78f7bdc6df60846\n",
+        r10.out + r10.err + read_file(bin + ".sig"));
+
+    let fa: str = scratch + "/a.bin";
+    let fb: str = scratch + "/b.bin";
+    let fc: str = scratch + "/c.bin";
+    let fd: str = scratch + "/d.bin";
+    let _wfa: bool = write_file(fa, "stage");
+    let _wfb: bool = write_file(fb, "stage");
+    let _wfc: bool = write_file(fc, "stagf");
+    let _wfd: bool = write_file(fd, "stag");
+
+    let r11: Res = run_cli(scratch, "fixsame",
+        "check --fixpoint " + fb + " " + fa);
+    fails = fails + check("fixpoint identical exact",
+        r11.rc == 0 && r11.err == "" && r11.out
+            == "a: size=5 sha256=c7ff6dcd94d7161e...\n"
+            + "b: size=5 sha256=c7ff6dcd94d7161e...\n"
+            + "fixpoint: BYTE-IDENTICAL\n",
+        r11.out + r11.err);
+
+    let r12: Res = run_cli(scratch, "fixdiff",
+        "check --fixpoint " + fc + " " + fa);
+    fails = fails + check("fixpoint differs exact",
+        r12.rc == 1 && r12.out == "" && r12.err
+            == "a: size=5 sha256=c7ff6dcd94d7161e...\n"
+            + "b: size=5 sha256=407c928eee4b4b25...\n"
+            + "fixpoint: DIFFERS at byte 4\n",
+        r12.out + r12.err);
+
+    let r13: Res = run_cli(scratch, "fixprefix",
+        "check --fixpoint " + fd + " " + fa);
+    fails = fails + check("fixpoint prefix exact",
+        r13.rc == 1 && r13.out == "" && r13.err
+            == "a: size=5 sha256=c7ff6dcd94d7161e...\n"
+            + "b: size=4 sha256=c5ee1a1f0bc21d14...\n"
+            + "fixpoint: DIFFERS at byte 4\n",
+        r13.out + r13.err);
+
+    let r14: Res = run_dispatch(scratch,
+        "fixdispatch",
+        "check --fixpoint " + fb + " " + fa);
+    fails = fails + check("fixpoint dispatch route",
+        r14.rc == 0 && r14.out == r11.out
+            && r14.err == "",
+        r14.out + r14.err);
+
+    let r15: Res = run_dispatch(scratch,
+        "signdispatch",
+        "check --seal --sign-key " + key + " " + art);
+    fails = fails + check("sign dispatch route",
+        r15.rc == 0 && r15.out == r4.out
+            && read_file(art + ".sig") == sig,
+        r15.out + r15.err);
+
+    let r16: Res = run_cli(scratch, "missingart",
+        "check --seal --sign-key " + key + " "
+        + scratch + "/nope.bin");
+    fails = fails + check("missing artifact exact",
+        r16.rc == 1 && r16.out == "" && r16.err
+            == "qasida: error: file not found: "
+            + scratch + "/nope.bin\n",
+        r16.out + r16.err);
+
+    // The Python CLI reported a missing key file as
+    // the FILE argument (its FileNotFoundError branch
+    // used args.file); that shape is kept exact.
+    let r17: Res = run_cli(scratch, "missingkey",
+        "check --seal --sign-key " + scratch
+        + "/nokey " + art);
+    fails = fails + check("missing key exact",
+        r17.rc == 1 && r17.out == "" && r17.err
+            == "qasida: error: file not found: "
+            + art + "\n",
+        r17.out + r17.err);
+
+    let r18: Res = run_cli(scratch, "missingother",
+        "check --fixpoint " + scratch + "/nope2 "
+        + fa);
+    fails = fails + check("missing fixpoint other exact",
+        r18.rc == 1 && r18.out == "" && r18.err
+            == "qasida: error: file not found: "
+            + fa + "\n",
+        r18.out + r18.err);
+
+    let emptykey: str = scratch + "/emptykey";
+    let _wek: bool = write_file(emptykey, "  \n");
+    let r19: Res = run_cli(scratch, "emptykey",
+        "check --seal --sign-key " + emptykey
+        + " " + art);
+    fails = fails + check("empty key one line",
+        r19.rc == 1 && r19.out == "" && r19.err
+            == "qasida: error: empty signing key\n",
+        r19.out + r19.err);
+
+    let r20: Res = run_cli(scratch, "dirkey",
+        "check --seal --sign-key " + scratch
+        + " " + art);
+    fails = fails + check("directory key exact",
+        r20.rc == 1 && r20.out == "" && r20.err
+            == "qasida: error: [Errno 21] Is a "
+            + "directory: '" + scratch + "'\n",
+        r20.out + r20.err);
+
+    let r21: Res = run_cli(scratch, "dirart",
+        "check --fixpoint " + fb + " " + scratch);
+    fails = fails + check("directory artifact exact",
+        r21.rc == 1 && r21.out == "" && r21.err
+            == "qasida: error: [Errno 21] Is a "
+            + "directory: '" + scratch + "'\n",
+        r21.out + r21.err);
+
+    fails = fails + check("python module deleted",
+        !file_exists("forge_lang/releasekit.py"),
+        "forge_lang/releasekit.py still exists");
+    fails = fails + check("qasida implementation present",
+        file_exists(
+            "forge_lang/tools_qasida/releasekit.fg"),
+        "forge_lang/tools_qasida/releasekit.fg missing");
+
+    let _rm: int = run_command("rm -rf " + scratch);
+    if fails == 0 {
+        println("test_releasekit_qasida_v1: all passed");
+        return true;
+    }
+    println("test_releasekit_qasida_v1: failures above");
+    return false;
+}
+
+fn main() -> int {
+    if test_releasekit_qasida_v1() { return 0; }
+    return 1;
+}

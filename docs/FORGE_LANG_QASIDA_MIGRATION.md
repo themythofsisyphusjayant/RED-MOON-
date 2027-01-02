@@ -84,7 +84,7 @@ CLI-only tool modules.
 | `registry_server.py` | 171 | launcher (done) | tools_qasida/registry_server.fg | - |
 | `cache.py` | 172 | cli leaf | — | def_store, lsp, mcp_server |
 | `sizedarrays.py` | 178 | compiler core/helper | — | checker, checker_call, checker_common, checker_stmt, code... |
-| `releasekit.py` | 181 | cli leaf | — | cli |
+| `releasekit.py` | 181 | cli leaf — DELETED slice 4 | tools_qasida/releasekit.fg (slice 4) | cli |
 | `tuples.py` | 192 | compiler core/helper | — | checker, checker_call, codegen, codegen_expr, codegen_rv,... |
 | `sandbox.py` | 210 | cli leaf | — | cli, compiler |
 | `wit_component.py` | 217 | cli leaf | — | - |
@@ -293,6 +293,83 @@ expression evaluator behind an AST whitelist.
   First `qasida modelcheck` run builds and caches the
   Qasida program, like guide/lint/replay/seal.
 
+## Slice 4: releasekit.py deleted (181 lines)
+
+`forge_lang/releasekit.py` was the next leaf: no
+compiler imports, one consumer (`cli.py`
+`_cmd_explain` and `_cmd_check_releasekit` for the
+HMAC `--sign-key` paths and `--fixpoint`), plus the
+shared harness pinning its Python API directly in
+two places (the diagnostics-hints explain table and
+the sync-steal sign/verify/fixpoint/explain case).
+
+- New `forge_lang/tools_qasida/releasekit.fg` is the
+  implementation: the 32-code explain table with the
+  known-code list, HMAC-SHA256 signing of the seal
+  digest (`FILE.sig`, byte-identical, key file read
+  as exact bytes and stripped of surrounding ASCII
+  whitespace as the CLI did, long keys hashed first
+  per the HMAC construction), signed verify, and the
+  fixpoint byte-compare with first-difference
+  offset. SHA-256 is inlined from
+  `stdlib/sha256.fg` and the HMAC construction
+  follows `stdlib/hmac.fg`, as `seal.fg`/`pkg.fg`
+  inline theirs; digest and MAC comparisons do not
+  exit early on a mismatch.
+- `_cmd_explain` and the fixpoint/sign/verify
+  branches of `_cmd_check_releasekit` in
+  `forge_lang/cli.py` only forward argv through the
+  shared bootstrap launcher. `forge_lang/dispatch.py`
+  now routes `check --fixpoint`/`--sign-key` to that
+  handler, as it already did for
+  `--seal`/`--verify-seal`: before this slice
+  `--fixpoint` routed to the hosted checker, which
+  rejects it, so fixpoint was reachable only via
+  `--python` (the seal slice 2 precedent).
+- `forge_lang/releasekit.py` is deleted. Net Python:
+  174 fewer lines in `forge_lang/` (181 deleted,
+  cli.py 1 fewer, dispatch.py 8 added for the
+  routing and comments).
+- `tests/test_releasekit_qasida_v1.fg` pins the exact
+  pre-migration behaviour: explain
+  known/lowercase/padded/unknown, sign/verify clean,
+  wrong key, tamper, no signature, duplicate/CRLF
+  `.sig` fields, a long binary key over binary data
+  (exact `.sig` bytes), fixpoint
+  identical/differs/prefix, missing
+  artifact/key/other, directory artifact/key, empty
+  key, and the dispatch routes. The shared harness's
+  two releasekit cases now pin explain/sign/verify/
+  fixpoint through the CLI instead of importing the
+  deleted module.
+- The 2 Jan 2027 library daily-ten arrived with ten
+  new `tests/test_*_v1.py` files (arxiv, bytesfmt,
+  duration, htmlescape, latlon, percent, querystring,
+  tempconv, tzoffset, zipcode; 127 lines each). They
+  convert in this slice, batch pattern: deleted and
+  replaced by same-named `.fg` tests carrying the
+  same demo, OK/FAIL cases, expected outputs, and
+  fmt files, run by the shared harness
+  (`mt_run`) under both compilers with the ASan demo
+  check. Net Python: 1,270 fewer test lines; no
+  `tests/test_*.py` remains. See
+  TEST_FILES_QASIDA_MIGRATION.md batch 35.
+- Limits: an empty signing key prints one line
+  (`qasida: error: empty signing key`) and exits 1
+  instead of a ValueError traceback; a non-UTF-8
+  `.sig` file reads as a mismatch (INVALID) instead
+  of a decode traceback; explain code trimming is
+  ASCII whitespace and upper-casing is ASCII (the
+  Python original stripped/upper-cased Unicode);
+  the whole artifact is read into memory (the Python
+  original streamed the digest in 64 KiB chunks).
+  The missing-key and missing-fixpoint-other errors
+  keep the Python CLI's exact shape, which reported
+  the check command's FILE argument. First
+  explain/sign/verify/fixpoint run builds and caches
+  the Qasida program, like guide/lint/replay/seal/
+  modelcheck.
+
 ## Next candidates, with blockers
 
 In leaf order (CLI-only importers, smallest first):
@@ -313,11 +390,6 @@ In leaf order (CLI-only importers, smallest first):
   in-process (compile/check/graph per request), so each
   needs a hosted-compiler subprocess protocol first —
   the daemon's cold-check delegation is the precedent.
-- `releasekit.py` (181): CLI-only and import-free, but
-  the harness pins its Python API directly
-  (explain/fixpoint_compare/sign/verify_signed); migrate
-  with the harness case moved to CLI checks, as slices
-  1-3 did. Next slice candidate.
 - `wit.py` (362) / `wit_component.py` (217): WIT parsing
   and component encoding behind `--wit` builds; portable
   as a tool program once the build path forwards to it.

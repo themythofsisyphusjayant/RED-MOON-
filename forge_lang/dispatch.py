@@ -64,8 +64,10 @@ DEFERRED_COMMANDS = ("fmt", "doc", "lsp", "mcp", "graph", "verify", "repl", "pkg
                      # modelcheck.fg); dispatch routes to
                      # the thin Python launcher/handler.
                      "guide", "signatures", "modelcheck", "replay",
-                     # Diagnostics slice (30 Dec 2026): explain is
-                     # Python-only tooling, hosted deferred.
+                     # Diagnostics slice (30 Dec 2026): explain
+                     # is implemented in Qasida
+                     # (tools_qasida/releasekit.fg); dispatch
+                     # routes to the thin Python handler.
                      "explain",
                      # Lint is implemented in Qasida
                      # (tools_qasida/lint.fg); dispatch routes to
@@ -142,10 +144,16 @@ def _decide_core_token(cmd, argv, i):
         return ("python", "--capability-diff (deferred in hosted)"), i + 1
     # S2 untrusted gate is Python-only (hosted deferred);
     # seal/verify-seal are Qasida (tools_qasida/seal.fg)
-    # behind the CLI handler. Hosted rejects all three.
-    if cmd == "check" and tok in ("--untrusted", "--seal",
-                                  "--verify-seal"):
-        return ("python", f"{tok} (deferred in hosted)"), i + 1
+    # and fixpoint/sign-key are Qasida
+    # (tools_qasida/releasekit.fg), both behind CLI
+    # handlers. Hosted rejects all of them; before
+    # slice 4 --fixpoint routed to the hosted checker,
+    # so fixpoint was reachable only via --python.
+    if cmd == "check" and tok.split("=", 1)[0] in (
+            "--untrusted", "--seal", "--verify-seal",
+            "--fixpoint", "--sign-key"):
+        return ("python", (f"{tok.split('=', 1)[0]} "
+                "(deferred in hosted)")), _flag_value(argv, i)
     if tok == "--mode" or tok.startswith("--mode="):
         val, nxt = _mode_value(argv, i)
         if val == "fast" and cmd != "check":

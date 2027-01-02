@@ -1,0 +1,78 @@
+// Library daily-ten 2 Jan 2027: bytesfmt v1 (tests/test_bytesfmt_v1.fg).
+// Pure Qasida in forge_lang/stdlib/bytesfmt.fg: byte size formatting and parsing (B/KiB/MiB/GiB/TiB).
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20270102/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 1 Jan batch.
+//
+// Converted from tests/test_bytesfmt_v1.py (127 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_bytesfmt_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_bytesfmt_v1() -> bool {
+    return mt_run(
+        "bytesfmt", "examples/bytesfmt_demo.fg",
+        "512 B\n"
+            + "1.5 KiB\n"
+            + "2048\n"
+            + "1.0 MiB\n"
+            + "false\n",
+        [
+        "format zero",
+        "parse mib",
+        "format kib"
+    ],
+        [
+        "import \"bytesfmt.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bytesfmt_format(0));\n"
+            + "}\n",
+        "import \"bytesfmt.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bytesfmt_parse(\"3 MiB\"));\n"
+            + "}\n",
+        "import \"bytesfmt.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bytesfmt_format(1024));\n"
+            + "}\n"
+    ],
+        [
+        "0 B\n",
+        "3145728\n",
+        "1.0 KiB\n"
+    ],
+        [
+        "format negative",
+        "parse bad unit",
+        "parse no number"
+    ],
+        [
+        "import \"bytesfmt.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bytesfmt_format(0 - 1));\n"
+            + "}\n",
+        "import \"bytesfmt.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bytesfmt_parse(\"2 KB\"));\n"
+            + "}\n",
+        "import \"bytesfmt.fg\";\n"
+            + "fn main() {\n"
+            + "  println(bytesfmt_parse(\"KiB\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/bytesfmt.fg",
+        "examples/bytesfmt_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_bytesfmt_v1() { return 0; }
+    return 1;
+}

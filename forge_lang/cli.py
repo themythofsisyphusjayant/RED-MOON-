@@ -583,15 +583,26 @@ def _cmd_signatures(args):
     return 0
 
 
-def _cmd_explain(args):
-    from forge_lang.releasekit import explain, known_codes
-    text = explain(args.code)
-    if text is None:
-        print(f"qasida: no explanation for {args.code}; "
-              f"known: {', '.join(known_codes())}", file=sys.stderr)
+def _run_releasekit(argv):
+    # The implementation is Qasida
+    # (tools_qasida/releasekit.fg); these handlers only
+    # forward argv through the shared bootstrap
+    # launcher, as guide/lint/daemon/replay/seal do.
+    # The old forge_lang/releasekit.py is deleted
+    # (forge_lang Qasida migration slice 4).
+    from forge_lang.bootstrap_launcher import cached_binary, raise_stack
+    try:
+        binary = cached_binary("releasekit")
+    except OSError as e:
+        print(f"qasida releasekit: {e}", file=sys.stderr)
         return 1
-    print(text)
-    return 0
+    raise_stack()
+    return subprocess.run([binary, *argv],
+                          check=False).returncode
+
+
+def _cmd_explain(args):
+    return _run_releasekit(["explain", args.code])
 
 
 def _diag_dicts(errors, warnings, source, file_path):
@@ -765,26 +776,14 @@ def _cmd_check_seal(args, mode):
 
 def _cmd_check_releasekit(args):
     if getattr(args, "fixpoint", None):
-        from forge_lang.releasekit import fixpoint_compare
-        ok, lines = fixpoint_compare(args.file, args.fixpoint)
-        for line in lines:
-            print(line, file=sys.stdout if ok else sys.stderr)
-        return 0 if ok else 1
+        return _run_releasekit(
+            ["fixpoint", args.file, args.fixpoint])
     if getattr(args, "seal", False) and getattr(args, "sign_key", None):
-        from forge_lang.releasekit import sign
-        with open(args.sign_key, "rb") as f:
-            key = f.read().strip()
-        for line in sign(args.file, key):
-            print(line)
-        return 0
+        return _run_releasekit(
+            ["sign", args.file, args.sign_key])
     if getattr(args, "verify_seal", False) and getattr(args, "sign_key", None):
-        from forge_lang.releasekit import verify_signed
-        with open(args.sign_key, "rb") as f:
-            key = f.read().strip()
-        ok, lines = verify_signed(args.file, key)
-        for line in lines:
-            print(line, file=sys.stdout if ok else sys.stderr)
-        return 0 if ok else 1
+        return _run_releasekit(
+            ["verify-signed", args.file, args.sign_key])
     if getattr(args, "seal", False):
         return _cmd_check_seal(args, "--seal")
     if getattr(args, "verify_seal", False):

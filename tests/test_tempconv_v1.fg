@@ -1,0 +1,78 @@
+// Library daily-ten 2 Jan 2027: tempconv v1 (tests/test_tempconv_v1.fg).
+// Pure Qasida in forge_lang/stdlib/tempconv.fg: temperature conversion in milli-degrees C/F/K.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20270102/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 1 Jan batch.
+//
+// Converted from tests/test_tempconv_v1.py (127 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_tempconv_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_tempconv_v1() -> bool {
+    return mt_run(
+        "tempconv", "examples/tempconv_demo.fg",
+        "32000\n"
+            + "212000\n"
+            + "100000\n"
+            + "273150\n"
+            + "0\n",
+        [
+        "minus forty",
+        "absolute zero valid",
+        "below absolute zero"
+    ],
+        [
+        "import \"tempconv.fg\";\n"
+            + "fn main() {\n"
+            + "  println(tempconv_c_to_f_milli(0 - 40000));\n"
+            + "}\n",
+        "import \"tempconv.fg\";\n"
+            + "fn main() {\n"
+            + "  println(tempconv_valid_celsius_milli(0 - 273150));\n"
+            + "}\n",
+        "import \"tempconv.fg\";\n"
+            + "fn main() {\n"
+            + "  println(tempconv_valid_celsius_milli(0 - 273151));\n"
+            + "}\n"
+    ],
+        [
+        "-40000\n",
+        "true\n",
+        "false\n"
+    ],
+        [
+        "c to k below zero",
+        "k negative",
+        "c to f below zero"
+    ],
+        [
+        "import \"tempconv.fg\";\n"
+            + "fn main() {\n"
+            + "  println(tempconv_c_to_k_milli(0 - 273151));\n"
+            + "}\n",
+        "import \"tempconv.fg\";\n"
+            + "fn main() {\n"
+            + "  println(tempconv_k_to_c_milli(0 - 1));\n"
+            + "}\n",
+        "import \"tempconv.fg\";\n"
+            + "fn main() {\n"
+            + "  println(tempconv_c_to_f_milli(0 - 300000));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/tempconv.fg",
+        "examples/tempconv_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_tempconv_v1() { return 0; }
+    return 1;
+}

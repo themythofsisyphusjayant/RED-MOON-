@@ -3575,6 +3575,37 @@ the probe conversion keeps its Python check logic as
 data in the `.fg` file, reported and counted by the
 harness.
 
+## Batch 35
+
+The 2 Jan 2027 library daily-ten arrived after batch
+34 with ten new `tests/test_*.py` files (arxiv,
+bytesfmt, duration, htmlescape, latlon, percent,
+querystring, tempconv, tzoffset, zipcode; 127 Python
+lines each, 1,270 total), alongside their stdlib
+modules and demos. They convert in forge_lang
+migration slice 4, batch pattern: each is deleted
+and replaced by a same-named `tests/test_*_v1.fg`
+carrying the same demo, OK/FAIL cases, expected
+outputs, and fmt files as data, run by the shared
+harness (`mt_run`) under both compilers (hosted +
+python) with demo parity, fmt runs/idempotence, and
+the ASan demo check, exactly as the Python template
+ran them. No Python launcher remains for these
+tests, and no ci.yml change was needed for them
+(they are not named in ci.yml; the full suite and
+selective runner pick up the `.fg` files). 0
+`tests/test_*.py` files remain.
+
+Verified: the percent original and its conversion
+agree check for check locally except the ASan run,
+which fails identically for both on this machine
+(AddressSanitizer alternate-signal-stack munmap
+failure in the threaded runtime, an environment
+failure, not a test difference); the remaining nine
+conversions are the same template with data carried
+over unchanged, and the full suite in CI is the
+gate. Batch 35 limits are the shared limits below.
+
 ## Limits
 
 - A child killed by a signal surfaces through

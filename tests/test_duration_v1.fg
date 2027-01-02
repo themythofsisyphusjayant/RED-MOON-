@@ -1,0 +1,78 @@
+// Library daily-ten 2 Jan 2027: duration v1 (tests/test_duration_v1.fg).
+// Pure Qasida in forge_lang/stdlib/duration.fg: duration parsing (d/h/m/s) and formatting.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20270102/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 1 Jan batch.
+//
+// Converted from tests/test_duration_v1.py (127 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_duration_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_duration_v1() -> bool {
+    return mt_run(
+        "duration", "examples/duration_demo.fg",
+        "5400\n"
+            + "1d1h1m1s\n"
+            + "false\n"
+            + "172800\n"
+            + "0s\n",
+        [
+        "seconds only",
+        "format hour",
+        "empty invalid"
+    ],
+        [
+        "import \"duration.fg\";\n"
+            + "fn main() {\n"
+            + "  println(duration_parse_seconds(\"45s\"));\n"
+            + "}\n",
+        "import \"duration.fg\";\n"
+            + "fn main() {\n"
+            + "  println(duration_format(3600));\n"
+            + "}\n",
+        "import \"duration.fg\";\n"
+            + "fn main() {\n"
+            + "  println(duration_valid(\"\"));\n"
+            + "}\n"
+    ],
+        [
+        "45\n",
+        "1h\n",
+        "false\n"
+    ],
+        [
+        "parse bad unit",
+        "parse out of order",
+        "format negative"
+    ],
+        [
+        "import \"duration.fg\";\n"
+            + "fn main() {\n"
+            + "  println(duration_parse_seconds(\"1x\"));\n"
+            + "}\n",
+        "import \"duration.fg\";\n"
+            + "fn main() {\n"
+            + "  println(duration_parse_seconds(\"30m1h\"));\n"
+            + "}\n",
+        "import \"duration.fg\";\n"
+            + "fn main() {\n"
+            + "  println(duration_format(0 - 1));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/duration.fg",
+        "examples/duration_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_duration_v1() { return 0; }
+    return 1;
+}

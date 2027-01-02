@@ -1,0 +1,78 @@
+// Library daily-ten 2 Jan 2027: querystring v1 (tests/test_querystring_v1.fg).
+// Pure Qasida in forge_lang/stdlib/querystring.fg: URL query string validation, count, has and get.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20270102/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 1 Jan batch.
+//
+// Converted from tests/test_querystring_v1.py (127 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_querystring_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_querystring_v1() -> bool {
+    return mt_run(
+        "querystring", "examples/querystring_demo.fg",
+        "hello%20world\n"
+            + "3\n"
+            + "true\n"
+            + "false\n"
+            + "1\n",
+        [
+        "empty value",
+        "empty count",
+        "no equals invalid"
+    ],
+        [
+        "import \"querystring.fg\";\n"
+            + "fn main() {\n"
+            + "  println(querystring_get(\"a=&b=2\", \"a\"));\n"
+            + "}\n",
+        "import \"querystring.fg\";\n"
+            + "fn main() {\n"
+            + "  println(querystring_count(\"\"));\n"
+            + "}\n",
+        "import \"querystring.fg\";\n"
+            + "fn main() {\n"
+            + "  println(querystring_valid(\"a\"));\n"
+            + "}\n"
+    ],
+        [
+        "\n",
+        "0\n",
+        "false\n"
+    ],
+        [
+        "get missing",
+        "get invalid",
+        "count invalid"
+    ],
+        [
+        "import \"querystring.fg\";\n"
+            + "fn main() {\n"
+            + "  println(querystring_get(\"a=1\", \"b\"));\n"
+            + "}\n",
+        "import \"querystring.fg\";\n"
+            + "fn main() {\n"
+            + "  println(querystring_get(\"a\", \"a\"));\n"
+            + "}\n",
+        "import \"querystring.fg\";\n"
+            + "fn main() {\n"
+            + "  println(querystring_count(\"a=1&&b=2\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/querystring.fg",
+        "examples/querystring_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_querystring_v1() { return 0; }
+    return 1;
+}

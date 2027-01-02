@@ -1,0 +1,552 @@
+struct Key {
+    ok: bool;
+    bytes: [int];
+}
+
+fn sha256_rotr(x: int, n: int) -> int {
+    return (x >> n | x << 32 - n) & 4294967295;
+}
+
+fn sha256_hex_digit(d: int) -> str {
+    if d == 0 {
+        return "0";
+    }
+    if d == 1 {
+        return "1";
+    }
+    if d == 2 {
+        return "2";
+    }
+    if d == 3 {
+        return "3";
+    }
+    if d == 4 {
+        return "4";
+    }
+    if d == 5 {
+        return "5";
+    }
+    if d == 6 {
+        return "6";
+    }
+    if d == 7 {
+        return "7";
+    }
+    if d == 8 {
+        return "8";
+    }
+    if d == 9 {
+        return "9";
+    }
+    if d == 10 {
+        return "a";
+    }
+    if d == 11 {
+        return "b";
+    }
+    if d == 12 {
+        return "c";
+    }
+    if d == 13 {
+        return "d";
+    }
+    if d == 14 {
+        return "e";
+    }
+    return "f";
+}
+
+fn sha256_bytes(data: [int]) -> [int] {
+    let k: [int] = [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298];
+    let mut h0: int = 1779033703;
+    let mut h1: int = 3144134277;
+    let mut h2: int = 1013904242;
+    let mut h3: int = 2773480762;
+    let mut h4: int = 1359893119;
+    let mut h5: int = 2600822924;
+    let mut h6: int = 528734635;
+    let mut h7: int = 1541459225;
+    let bitlen: int = len(data) * 8;
+    let len_lo: int = bitlen & 4294967295;
+    let len_hi: int = bitlen >> 32;
+    let mut total: int = len(data) + 9;
+    while total % 64 != 0 {
+        total = total + 1;
+    }
+    let mut msg: [int] = [];
+    let mut di: int = 0;
+    while di < len(data) {
+        push(msg, data[di]);
+        di = di + 1;
+    }
+    push(msg, 128);
+    while len(msg) < total - 8 {
+        push(msg, 0);
+    }
+    push(msg, len_hi / 16777216);
+    push(msg, len_hi / 65536 % 256);
+    push(msg, len_hi / 256 % 256);
+    push(msg, len_hi % 256);
+    push(msg, len_lo / 16777216);
+    push(msg, len_lo / 65536 % 256);
+    push(msg, len_lo / 256 % 256);
+    push(msg, len_lo % 256);
+    let mut block: int = 0;
+    while block < total / 64 {
+        let mut w: [int] = [];
+        let mut wi: int = 0;
+        while wi < 64 {
+            push(w, 0);
+            wi = wi + 1;
+        }
+        let mut j: int = 0;
+        while j < 16 {
+            let base: int = block * 64 + j * 4;
+            w[j] = msg[base] * 16777216 + msg[base + 1] * 65536 + msg[base + 2] * 256 + msg[base + 3] & 4294967295;
+            j = j + 1;
+        }
+        j = 16;
+        while j < 64 {
+            let s0: int = sha256_rotr(w[j - 15], 7) ^ sha256_rotr(w[j - 15], 18) ^ w[j - 15] >> 3;
+            let s1: int = sha256_rotr(w[j - 2], 17) ^ sha256_rotr(w[j - 2], 19) ^ w[j - 2] >> 10;
+            w[j] = w[j - 16] + s0 + w[j - 7] + s1 & 4294967295;
+            j = j + 1;
+        }
+        let mut a: int = h0;
+        let mut b: int = h1;
+        let mut c: int = h2;
+        let mut d: int = h3;
+        let mut e: int = h4;
+        let mut f: int = h5;
+        let mut g: int = h6;
+        let mut h: int = h7;
+        let mut r: int = 0;
+        while r < 64 {
+            let big_s1: int = sha256_rotr(e, 6) ^ sha256_rotr(e, 11) ^ sha256_rotr(e, 25);
+            let ch: int = e & f ^ 4294967295 - e & g;
+            let temp1: int = h + big_s1 + ch + k[r] + w[r] & 4294967295;
+            let big_s0: int = sha256_rotr(a, 2) ^ sha256_rotr(a, 13) ^ sha256_rotr(a, 22);
+            let maj: int = a & b ^ a & c ^ b & c;
+            let temp2: int = big_s0 + maj & 4294967295;
+            h = g;
+            g = f;
+            f = e;
+            e = d + temp1 & 4294967295;
+            d = c;
+            c = b;
+            b = a;
+            a = temp1 + temp2 & 4294967295;
+            r = r + 1;
+        }
+        h0 = h0 + a & 4294967295;
+        h1 = h1 + b & 4294967295;
+        h2 = h2 + c & 4294967295;
+        h3 = h3 + d & 4294967295;
+        h4 = h4 + e & 4294967295;
+        h5 = h5 + f & 4294967295;
+        h6 = h6 + g & 4294967295;
+        h7 = h7 + h & 4294967295;
+        block = block + 1;
+    }
+    let mut out: [int] = [];
+    let hs: [int] = [h0, h1, h2, h3, h4, h5, h6, h7];
+    let mut hi: int = 0;
+    while hi < 8 {
+        push(out, hs[hi] / 16777216);
+        push(out, hs[hi] / 65536 % 256);
+        push(out, hs[hi] / 256 % 256);
+        push(out, hs[hi] % 256);
+        hi = hi + 1;
+    }
+    return out;
+}
+
+fn sha256_hex(data: [int]) -> str {
+    let digest: [int] = sha256_bytes(data);
+    let mut out: str = "";
+    let mut j: int = 0;
+    while j < len(digest) {
+        out = out + sha256_hex_digit(digest[j] / 16) + sha256_hex_digit(digest[j] % 16);
+        j = j + 1;
+    }
+    return out;
+}
+
+fn itoa(n: int) -> str {
+    if n == 0 {
+        return "0";
+    }
+    let mut v: int = n;
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    return out;
+}
+
+fn is_ws(c: str) -> bool {
+    return c == " " || c == "\t" || c == "\n" || c == "\r";
+}
+
+fn trim_ws(s: str) -> str {
+    let mut a: int = 0;
+    let mut b: int = len(s);
+    while a < b && is_ws(s[a]) {
+        a = a + 1;
+    }
+    while b > a && is_ws(s[b - 1]) {
+        b = b - 1;
+    }
+    return substr(s, a, b - a);
+}
+
+fn upper_ascii(s: str) -> str {
+    let lower: str = "abcdefghijklmnopqrstuvwxyz";
+    let upper: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let mut out: str = "";
+    let mut i: int = 0;
+    while i < len(s) {
+        let mut c: str = s[i];
+        let mut j: int = 0;
+        while j < 26 {
+            if lower[j] == c {
+                c = upper[j];
+            }
+            j = j + 1;
+        }
+        out = out + c;
+        i = i + 1;
+    }
+    return out;
+}
+
+fn find_sub(s: str, sub: str) -> int {
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn digest_equal(a: str, b: str) -> bool {
+    let mut diff: int = 0;
+    if len(a) != len(b) {
+        diff = diff + 1;
+    }
+    let mut n: int = len(a);
+    if len(b) > n {
+        n = len(b);
+    }
+    let mut i: int = 0;
+    while i < n {
+        let mut ca: str = "";
+        let mut cb: str = "";
+        if i < len(a) {
+            ca = a[i];
+        }
+        if i < len(b) {
+            cb = b[i];
+        }
+        if ca != cb {
+            diff = diff + 1;
+        }
+        i = i + 1;
+    }
+    return diff == 0;
+}
+
+fn ascii_bytes(s: str) -> [int] {
+    let alpha: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    let mut out: [int] = [];
+    let mut i: int = 0;
+    while i < len(s) {
+        if s[i] == "\n" {
+            push(out, 10);
+        } else {
+            let mut v: int = 63;
+            let mut j: int = 0;
+            while j < len(alpha) {
+                if alpha[j] == s[i] {
+                    v = j + 32;
+                }
+                j = j + 1;
+            }
+            push(out, v);
+        }
+        i = i + 1;
+    }
+    return out;
+}
+
+fn hmac_sha256_hex(key: [int], data: [int]) -> str {
+    let mut k: [int] = [];
+    let mut ki: int = 0;
+    while ki < len(key) {
+        push(k, key[ki]);
+        ki = ki + 1;
+    }
+    if len(k) > 64 {
+        k = sha256_bytes(k);
+    }
+    let mut inner: [int] = [];
+    let mut outer: [int] = [];
+    let mut i: int = 0;
+    while i < 64 {
+        let mut b: int = 0;
+        if i < len(k) {
+            b = k[i];
+        }
+        push(inner, b ^ 54);
+        push(outer, b ^ 92);
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(data) {
+        push(inner, data[i]);
+        i = i + 1;
+    }
+    let inner_hash: [int] = sha256_bytes(inner);
+    i = 0;
+    while i < len(inner_hash) {
+        push(outer, inner_hash[i]);
+        i = i + 1;
+    }
+    let digest: [int] = sha256_bytes(outer);
+    let mut out: str = "";
+    i = 0;
+    while i < len(digest) {
+        out = out + sha256_hex_digit(digest[i] / 16) + sha256_hex_digit(digest[i] % 16);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn mac_hex(key: [int], digest: str, size: int) -> str {
+    let msg: str = "qasida-seal-v1\nsha256=" + digest + "\nsize=" + itoa(size) + "\n";
+    return hmac_sha256_hex(key, ascii_bytes(msg));
+}
+
+fn dir_error(path: str) -> int {
+    eprintln("qasida: error: [Errno 21] Is a " + "directory: '" + path + "'");
+    return 1;
+}
+
+fn input_error(path: str, report: str) -> int {
+    if is_dir(path) {
+        return dir_error(path);
+    }
+    if !file_exists(path) {
+        eprintln("qasida: error: file not found: " + report);
+        return 1;
+    }
+    return 0;
+}
+
+fn read_key(path: str, file: str) -> Key {
+    let mut out: Key = Key { ok: false, bytes: [] };
+    if input_error(path, file) != 0 {
+        return out;
+    }
+    let raw: [int] = read_bytes(path);
+    let mut a: int = 0;
+    let mut b: int = len(raw);
+    while a < b && (raw[a] == 9 || raw[a] == 10 || raw[a] == 11 || raw[a] == 12 || raw[a] == 13 || raw[a] == 32) {
+        a = a + 1;
+    }
+    while b > a && (raw[b - 1] == 9 || raw[b - 1] == 10 || raw[b - 1] == 11 || raw[b - 1] == 12 || raw[b - 1] == 13 || raw[b - 1] == 32) {
+        b = b - 1;
+    }
+    let mut i: int = a;
+    while i < b {
+        push(out.bytes, raw[i]);
+        i = i + 1;
+    }
+    if len(out.bytes) == 0 {
+        eprintln("qasida: error: empty signing key");
+        return out;
+    }
+    out.ok = true;
+    return out;
+}
+
+fn do_sign(path: str, key_path: str) -> int {
+    let key: Key = read_key(key_path, path);
+    if !key.ok {
+        return 1;
+    }
+    if input_error(path, path) != 0 {
+        return 1;
+    }
+    let data: [int] = read_bytes(path);
+    let digest: str = sha256_hex(data);
+    let size: int = len(data);
+    let sig_path: str = path + ".sig";
+    if is_dir(sig_path) {
+        return dir_error(sig_path);
+    }
+    let ok: bool = write_file(sig_path, "sha256=" + digest + "\nsize=" + itoa(size) + "\nhmac=" + mac_hex(key.bytes, digest, size) + "\n");
+    if !ok {
+        eprintln("qasida: error: cannot write " + sig_path);
+        return 1;
+    }
+    println("signed: " + path + " size=" + itoa(size) + " sha256=" + substr(digest, 0, 16) + "...");
+    return 0;
+}
+
+fn do_verify_signed(path: str, key_path: str) -> int {
+    let key: Key = read_key(key_path, path);
+    if !key.ok {
+        return 1;
+    }
+    if input_error(path, path) != 0 {
+        return 1;
+    }
+    let data: [int] = read_bytes(path);
+    let digest: str = sha256_hex(data);
+    let size: int = len(data);
+    let head: str = "size=" + itoa(size) + " sha256=" + substr(digest, 0, 16) + "...";
+    let sig_path: str = path + ".sig";
+    if is_dir(sig_path) {
+        return dir_error(sig_path);
+    }
+    if !file_exists(sig_path) {
+        eprintln(head);
+        eprintln("signature: none (run --seal " + "--sign-key first)");
+        return 1;
+    }
+    let raw: str = read_file(sig_path);
+    let mut norm: str = "";
+    let mut ci: int = 0;
+    while ci < len(raw) {
+        if raw[ci] == "\r" {
+            norm = norm + "\n";
+            if ci + 1 < len(raw) && raw[ci + 1] == "\n" {
+                ci = ci + 1;
+            }
+        } else {
+            norm = norm + raw[ci];
+        }
+        ci = ci + 1;
+    }
+    let mut want_sha: str = "";
+    let mut want_size: str = "";
+    let mut want_mac: str = "";
+    let mut have_size: bool = false;
+    let parts: [str] = split(trim_ws(norm), "\n");
+    let mut i: int = 0;
+    while i < len(parts) {
+        let eq: int = find_sub(parts[i], "=");
+        if eq >= 0 {
+            let name: str = substr(parts[i], 0, eq);
+            let value: str = substr(parts[i], eq + 1, len(parts[i]) - eq - 1);
+            if name == "sha256" {
+                want_sha = value;
+            } else if name == "size" {
+                want_size = value;
+                have_size = true;
+            } else if name == "hmac" {
+                want_mac = value;
+            }
+        }
+        i = i + 1;
+    }
+    let ok: bool = digest_equal(want_sha, digest) && have_size && want_size == itoa(size) && digest_equal(want_mac, mac_hex(key.bytes, digest, size));
+    if ok {
+        println(head);
+        println("signature: VERIFIED");
+        return 0;
+    }
+    eprintln(head);
+    eprintln("signature: INVALID");
+    return 1;
+}
+
+fn do_fixpoint(path_a: str, path_b: str) -> int {
+    if input_error(path_a, path_a) != 0 {
+        return 1;
+    }
+    let data_a: [int] = read_bytes(path_a);
+    if input_error(path_b, path_a) != 0 {
+        return 1;
+    }
+    let data_b: [int] = read_bytes(path_b);
+    let da: str = sha256_hex(data_a);
+    let db: str = sha256_hex(data_b);
+    let line_a: str = "a: size=" + itoa(len(data_a)) + " sha256=" + substr(da, 0, 16) + "...";
+    let line_b: str = "b: size=" + itoa(len(data_b)) + " sha256=" + substr(db, 0, 16) + "...";
+    if len(data_a) == len(data_b) && digest_equal(da, db) {
+        println(line_a);
+        println(line_b);
+        println("fixpoint: BYTE-IDENTICAL");
+        return 0;
+    }
+    let mut n: int = len(data_a);
+    if len(data_b) < n {
+        n = len(data_b);
+    }
+    let mut offset: int = n;
+    let mut i: int = 0;
+    while i < n {
+        if data_a[i] != data_b[i] {
+            offset = i;
+            i = n;
+        } else {
+            i = i + 1;
+        }
+    }
+    eprintln(line_a);
+    eprintln(line_b);
+    eprintln("fixpoint: DIFFERS at byte " + itoa(offset));
+    return 1;
+}
+
+fn do_explain(code: str) -> int {
+    let codes: [str] = ["E000", "E001", "E101", "E102", "E201", "E202", "E203", "E204", "E205", "E301", "E302", "E303", "E401", "E402", "E403", "E501", "E502", "E503", "E504", "E505", "E506", "E507", "E601", "E701", "E801", "E901", "W001", "W002", "W003", "W004", "W005", "W006"];
+    let titles: [str] = ["unclassified error", "file error", "lexical error", "syntax error", "undefined variable", "undefined function or trait", "duplicate definition", "unknown type", "unknown or missing field", "type mismatch", "arity mismatch", "immutable assignment", "moved value", "readonly/fixed violation", "mut parameter exclusivity", "contract violation", "effect violation", "capability violation", "fails clause violation", "unprovided service (needs/provide)", "derive/attribute error", "refinement violation", "non-exhaustive match", "target restriction", "compile-time evaluation error", "internal error", "unused variable (warning)", "unused function (warning)", "unused import (warning)", "discarded Result/bool (warning)", "shadowing (warning)", "mut never written (warning)"];
+    let whys: [str] = ["No specific rule matched.", "The source file could not be read.", "A character, string, comment, or number is malformed.", "The parser expected a different token.", "The name is not declared in this scope.", "No such callable/trait is visible.", "The name is already defined.", "The type name does not exist.", "The struct has no field with that name, or a literal omits a declared field.", "A value's type does not match its context.", "Wrong number of arguments.", "The binding was not declared mutable.", "The value was moved or pinned earlier.", "A readonly or fixed-size value was changed.", "A mut (inout) argument overlaps another argument or the receiver from the same root variable, so writes through it would alias.", "A requires/ensures/invariant check failed.", "The function's effects exceed its declaration.", "The code needs a capability it was not granted.", "The declared fails { ... } set does not cover the inferred error set, names a non-variant, or the return type is not Result<T, E>.", "The call needs a service (fs, clock, stdio, env) the caller neither declares in needs { ... } nor supplies with provide { ... }.", "The @derive(...) list names an unsupported or duplicate derive, or the attribute is not @derive.", "A compile-time constant value does not satisfy the refinement predicate of its declared type (type Month = int where self >= 1 && self <= 12), or the refinement declaration itself is outside v1 (int target, self OP int-literal conjunctions).", "Some cases are not covered.", "The construct is unavailable on this target.", "A constant expression is invalid (division by zero, overflow, bad shift, or out-of-range constant index).", "The compiler itself failed.", "A let binding is never read.", "A function is never called or exported.", "No symbol defined by the imported file is used.", "A Result or bool return value is silently ignored.", "A nested binding reuses an outer binding's name.", "A let mut binding is never written after declaration."];
+    let fixes: [str] = ["Read the message; report it if it looks like a compiler bug.", "Check the path and permissions.", "Fix the token at the reported position.", "Compare the line with the grammar; check brackets and semicolons.", "Check spelling, declare it before use, or add the import.", "Check spelling and imports; define it before use.", "Rename or remove one definition.", "Declare the struct/enum/alias first, or fix the spelling.", "Check the field name against the struct declaration, add the missing field(s) to the literal, or add the field to the struct.", "Convert the value or change the declared type.", "Pass exactly the declared arguments, in order.", "Use let mut, or copy to a mutable local first.", "Clone before the move, or use the new owner.", "Copy it into a mutable value first.", "Pass a copy for one of the overlapping arguments (copy_arr(...) for an array), or use separate variables.", "Fix the caller or the contract; check old() usage.", "Declare the effect or remove the effectful call.", "Grant the capability explicitly or drop the operation.", "Add the missing variant(s) to the fails clause, or handle the error before returning.", "Declare needs { ... } on the caller to propagate it, or wrap the call in provide { ... } { ... }.", "Use @derive(Json, Eq, Debug, Cli) above a non-generic struct, each name once.", "Change the value to one satisfying the predicate, or widen the predicate if the value should be valid.", "Add the missing arms or a wildcard.", "Gate it per-target or use a portable alternative.", "Fix the constant expression; the value must be computable at compile time.", "Minimize the program and report it as a bug.", "Rename it with a leading '_' or use the value; --fix applies the rename.", "Call it, export it, or remove it.", "Remove the import (lint --fix does this), or use one of its symbols.", "Check the result, or bind it with 'let _ =' if ignoring it is intentional.", "Rename one of the bindings.", "Drop 'mut', or write to the binding."];
+    let want: str = upper_ascii(trim_ws(code));
+    let mut i: int = 0;
+    while i < len(codes) {
+        if codes[i] == want {
+            println(codes[i] + ": " + titles[i]);
+            println("Why: " + whys[i]);
+            println("Fix: " + fixes[i]);
+            return 0;
+        }
+        i = i + 1;
+    }
+    let mut known: str = "";
+    i = 0;
+    while i < len(codes) {
+        if i > 0 {
+            known = known + ", ";
+        }
+        known = known + codes[i];
+        i = i + 1;
+    }
+    eprintln("qasida: no explanation for " + code + "; known: " + known);
+    return 1;
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) == 2 && argv[0] == "explain" {
+        return do_explain(argv[1]);
+    }
+    if len(argv) == 3 && argv[0] == "sign" {
+        return do_sign(argv[1], argv[2]);
+    }
+    if len(argv) == 3 && argv[0] == "verify-signed" {
+        return do_verify_signed(argv[1], argv[2]);
+    }
+    if len(argv) == 3 && argv[0] == "fixpoint" {
+        return do_fixpoint(argv[1], argv[2]);
+    }
+    eprintln("qasida: releasekit needs explain CODE, " + "sign FILE KEYFILE, verify-signed FILE " + "KEYFILE, or fixpoint FILE OTHER");
+    return 1;
+}

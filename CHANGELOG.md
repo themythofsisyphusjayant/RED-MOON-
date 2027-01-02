@@ -8,6 +8,33 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- forge_lang Qasida migration slice 4: release
+  integrity and diagnostics are Qasida.
+  `forge_lang/releasekit.py` (181 lines) is deleted;
+  `forge_lang/tools_qasida/releasekit.fg` is the
+  implementation behind `qasida explain`, the
+  HMAC-signed seal paths (`check --seal/--verify-seal
+  --sign-key`), and `check --fixpoint`, forwarded by
+  the thin CLI handlers through the shared bootstrap
+  launcher (guide/lint/daemon/replay/seal/modelcheck
+  pattern), and dispatch now routes `--fixpoint`/
+  `--sign-key` to that handler (fixpoint previously
+  routed to the hosted checker, which rejects it, so
+  it was reachable only via `--python`). SHA-256 is
+  inlined from `stdlib/sha256.fg` and the HMAC
+  construction follows `stdlib/hmac.fg`; keys and
+  artifacts are exact bytes, so `.sig` files are
+  byte-identical, including long keys. Own test
+  `tests/test_releasekit_qasida_v1.fg` pins the exact
+  pre-migration explain/sign/verify/fixpoint output,
+  `.sig` bytes, and error paths (an empty key now
+  prints one stderr line and exits 1 instead of a
+  traceback). The 2 Jan library daily-ten tests also
+  convert in this slice: the ten new
+  `tests/test_*_v1.py` files (1,270 lines) are
+  deleted and replaced by `.fg` tests run by the
+  shared harness, so no `tests/test_*.py` remains.
+
 - forge_lang Qasida migration slice 3: finite model
   checking is Qasida. `forge_lang/modelcheck.py`
   (97 lines) is deleted;

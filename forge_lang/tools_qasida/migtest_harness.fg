@@ -4755,28 +4755,51 @@ fn mt_run_bespoke14(tag: str, mode: int, title: str, prog: str, expected: str, n
         return mt_finish14(ctx, 26, 3, tag);
     }
     if mode == 5 {
+        // Explain table is Qasida (tools_qasida/
+        // releasekit.fg, slice 4): pin it through the
+        // CLI. The known-code list comes from the
+        // unknown-code error; hint coverage compares
+        // it against errors.DEFAULT_HINTS.
         let code5a: str = "from forge_lang.dispatch import DEFERRED_COMMANDS\n"
             + "from forge_lang.errors import DEFAULT_HINTS\n"
-            + "from forge_lang.releasekit import explain, known_codes\n"
-            + "print(sorted(set(known_codes()) - set(DEFAULT_HINTS)))\n"
-            + "for code in known_codes():\n"
-            + "    text = explain(code)\n"
-            + "    print(code + '\\t' + str(bool(text)) + '\\t' + str('Fix:' in text))\n"
+            + "print(','.join(sorted(DEFAULT_HINTS)))\n"
             + "print('explain' in DEFERRED_COMMANDS)";
         let r5a: MtRes = mt_py13(ctx, "", code5a);
         let lines5a: [str] = mt_lines13(r5a.out);
-        ctx = mt_check13(ctx, "hint table covers explain table", len(lines5a) > 0 && lines5a[0] == "[]", r5a.out + r5a.err);
-        let mut i5: int = 1;
-        while i5 < len(lines5a) - 1 {
-            let parts5: [str] = split(lines5a[i5], "\t");
-            let mut code_name5: str = "";
-            if len(parts5) > 0 {
-                code_name5 = parts5[0];
+        let r5u: MtRes = mt_forge12(ctx, "", "", ["explain", "E999"], "", 0);
+        let mut known5: [str] = [];
+        let known_parts5: [str] = split(mt_trim(r5u.err), "known: ");
+        if len(known_parts5) >= 2 {
+            known5 = split(known_parts5[1], ", ");
+        }
+        let mut hints5: [str] = [];
+        if len(lines5a) > 0 {
+            hints5 = split(lines5a[0], ",");
+        }
+        let mut uncovered5: int = 0;
+        let mut ki5: int = 0;
+        while ki5 < len(known5) {
+            let mut found5: bool = false;
+            let mut hi5: int = 0;
+            while hi5 < len(hints5) {
+                if hints5[hi5] == known5[ki5] {
+                    found5 = true;
+                }
+                hi5 = hi5 + 1;
             }
-            ctx = mt_check13(ctx, "explain " + code_name5, len(parts5) >= 3 && parts5[1] == "True" && parts5[2] == "True", lines5a[i5]);
+            if !found5 {
+                uncovered5 = uncovered5 + 1;
+            }
+            ki5 = ki5 + 1;
+        }
+        ctx = mt_check13(ctx, "hint table covers explain table", len(known5) > 0 && uncovered5 == 0, r5u.out + r5u.err + r5a.out + r5a.err);
+        let mut i5: int = 0;
+        while i5 < len(known5) {
+            let r5e: MtRes = mt_forge12(ctx, "", "", ["explain", known5[i5]], "", 0);
+            ctx = mt_check13(ctx, "explain " + known5[i5], r5e.rc == 0 && mt_contains(r5e.out, known5[i5] + ": ") && mt_contains(r5e.out, "\nFix: "), r5e.out + r5e.err);
             i5 = i5 + 1;
         }
-        ctx = mt_check13(ctx, "explain in dispatch deferred", len(lines5a) > 0 && lines5a[len(lines5a) - 1] == "True", r5a.out + r5a.err);
+        ctx = mt_check13(ctx, "explain in dispatch deferred", len(lines5a) > 1 && lines5a[1] == "True", r5a.out + r5a.err);
         let case_files5: [str] = ["imm", "readonly", "type", "unknown", "arity", "stale", "amb"];
         i5 = 0;
         while i5 < 7 {
@@ -13062,7 +13085,7 @@ fn mt_run_bespoke26(tag: str, mode: int, title: str, prog: str, expected: str, n
 // written, including environment scrubbing (or its
 // absence), section headers, and final lines.
 // In-process Python API checks that have no CLI
-// surface (releasekit, loopproof rollback, the
+// surface (loopproof rollback, the
 // forge_py import surface, bench JSON shape, the
 // coredump fixture writer, the fences WASM API
 // probe) run through small probes written into
@@ -13213,40 +13236,45 @@ fn mt_run_bespoke27(tag: str, mode: int, title: str, prog: str, expected: str, n
     let modes: [str] = ["hosted", "python"];
     let prefixes: [str] = ["", " --python"];
     if mode == 0 {
-        let probe: str = "import os, sys, tempfile\n"
-            + "sys.path.insert(0, sys.argv[1])\n"
-            + "from forge_lang.releasekit import explain, fixpoint_compare, known_codes, sign, verify_signed\n"
-            + "def emit(name, ok, detail=''):\n"
-            + "    print(name + '\\t' + str(bool(ok)) + '\\t' + detail)\n"
-            + "with tempfile.TemporaryDirectory() as td:\n"
-            + "    art = os.path.join(td, 'app.bin')\n"
-            + "    open(art, 'wb').write(b'qasida-release-bytes')\n"
-            + "    sign(art, b'test-key')\n"
-            + "    ok, _ = verify_signed(art, b'test-key')\n"
-            + "    emit('signed verify', ok)\n"
-            + "    ok, _ = verify_signed(art, b'wrong-key')\n"
-            + "    emit('wrong key rejected', not ok)\n"
-            + "    with open(art, 'r+b') as f:\n"
-            + "        f.seek(0)\n"
-            + "        f.write(b'Q')\n"
-            + "    ok, lines = verify_signed(art, b'test-key')\n"
-            + "    emit('1-byte tamper rejected', not ok and 'INVALID' in lines[-1])\n"
-            + "    a, b, c = (os.path.join(td, n) for n in 'abc')\n"
-            + "    for p, data in ((a, b'stage'), (b, b'stage'), (c, b'stagf')):\n"
-            + "        open(p, 'wb').write(data)\n"
-            + "    ok, _ = fixpoint_compare(a, b)\n"
-            + "    emit('fixpoint identical', ok)\n"
-            + "    ok, lines = fixpoint_compare(a, c)\n"
-            + "    emit('fixpoint diff offset', not ok and 'byte 4' in lines[-1], lines[-1])\n"
-            + "emit('explain E201', 'undefined variable' in (explain('E201') or ''))\n"
-            + "emit('explain lowercase', explain('e102') is not None)\n"
-            + "emit('explain unknown', explain('E999') is None)\n"
-            + "emit('explain covers codes', len(known_codes()) >= 18)\n";
-        let rp: MtRes = mt_probe27(ctx, abs_root, scratch_abs, "sync_probe27.py", probe, [abs_root]);
-        ctx = mt_probe_checks27(ctx, rp, 1);
-        if rp.rc != 0 {
-            ctx = mt_check18(ctx, 1, "releasekit probe", "releasekit probe", false, mt_tail25(rp.err, 300));
+        // Releasekit is Qasida (tools_qasida/
+        // releasekit.fg, slice 4): sign/verify/
+        // fixpoint/explain pin through the CLI.
+        let art0: str = scratch_abs + "/app.bin";
+        let key0: str = scratch_abs + "/key.txt";
+        let wrong0: str = scratch_abs + "/wrong.txt";
+        let _wa0: bool = write_file(art0, "qasida-release-bytes");
+        let _wk0: bool = write_file(key0, "test-key\n");
+        let _ww0: bool = write_file(wrong0, "wrong-key\n");
+        let rs0: MtRes = mt_forge12(ctx, "", "", ["check", "--seal", "--sign-key", key0, art0], "", 0);
+        let rv0: MtRes = mt_forge12(ctx, "", "", ["check", "--verify-seal", "--sign-key", key0, art0], "", 0);
+        ctx = mt_check18(ctx, 1, "signed verify", "signed verify", rs0.rc == 0 && rv0.rc == 0 && mt_contains(rv0.out, "signature: VERIFIED"), rs0.out + rs0.err + rv0.out + rv0.err);
+        let rw0: MtRes = mt_forge12(ctx, "", "", ["check", "--verify-seal", "--sign-key", wrong0, art0], "", 0);
+        ctx = mt_check18(ctx, 1, "wrong key rejected", "wrong key rejected", rw0.rc == 1 && mt_contains(rw0.err, "signature: INVALID"), rw0.out + rw0.err);
+        let _wt0: bool = write_file(art0, "Qasida-release-bytes");
+        let rt0: MtRes = mt_forge12(ctx, "", "", ["check", "--verify-seal", "--sign-key", key0, art0], "", 0);
+        ctx = mt_check18(ctx, 1, "1-byte tamper rejected", "1-byte tamper rejected", rt0.rc == 1 && mt_contains(rt0.err, "signature: INVALID"), rt0.out + rt0.err);
+        let fa0: str = scratch_abs + "/a.bin";
+        let fb0: str = scratch_abs + "/b.bin";
+        let fc0: str = scratch_abs + "/c.bin";
+        let _wfa0: bool = write_file(fa0, "stage");
+        let _wfb0: bool = write_file(fb0, "stage");
+        let _wfc0: bool = write_file(fc0, "stagf");
+        let rf0: MtRes = mt_forge12(ctx, "", "", ["check", "--fixpoint", fb0, fa0], "", 0);
+        ctx = mt_check18(ctx, 1, "fixpoint identical", "fixpoint identical", rf0.rc == 0 && mt_contains(rf0.out, "fixpoint: BYTE-IDENTICAL"), rf0.out + rf0.err);
+        let rd0: MtRes = mt_forge12(ctx, "", "", ["check", "--fixpoint", fc0, fa0], "", 0);
+        ctx = mt_check18(ctx, 1, "fixpoint diff offset", "fixpoint diff offset", rd0.rc == 1 && mt_contains(rd0.err, "byte 4"), rd0.out + rd0.err);
+        let re0: MtRes = mt_forge12(ctx, "", "", ["explain", "E201"], "", 0);
+        ctx = mt_check18(ctx, 1, "explain E201", "explain E201", re0.rc == 0 && mt_contains(re0.out, "undefined variable"), re0.out + re0.err);
+        let rl0: MtRes = mt_forge12(ctx, "", "", ["explain", "e102"], "", 0);
+        ctx = mt_check18(ctx, 1, "explain lowercase", "explain lowercase", rl0.rc == 0 && mt_contains(rl0.out, "E102: "), rl0.out + rl0.err);
+        let ru0: MtRes = mt_forge12(ctx, "", "", ["explain", "E999"], "", 0);
+        ctx = mt_check18(ctx, 1, "explain unknown", "explain unknown", ru0.rc == 1 && mt_contains(ru0.err, "no explanation for E999"), ru0.out + ru0.err);
+        let mut known0: [str] = [];
+        let known_parts0: [str] = split(mt_trim(ru0.err), "known: ");
+        if len(known_parts0) >= 2 {
+            known0 = split(known_parts0[1], ", ");
         }
+        ctx = mt_check18(ctx, 1, "explain covers codes", "explain covers codes", len(known0) >= 18, ru0.err);
         let r1: MtRes = mt_forge12(ctx, "", "", ["explain", "E201"], "", 0);
         ctx = mt_check18(ctx, 1, "cli explain", "cli explain", r1.rc == 0 && mt_contains(r1.out, "undefined variable"), mt_trim(r1.err));
         let r2: MtRes = mt_forge12(ctx, "", "", ["explain", "E999"], "", 0);

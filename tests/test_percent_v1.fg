@@ -1,0 +1,78 @@
+// Library daily-ten 2 Jan 2027: percent v1 (tests/test_percent_v1.fg).
+// Pure Qasida in forge_lang/stdlib/percent.fg: percent-encoding and decoding of printable ASCII.
+// All expected values computed by an independent Python reference
+// (~/workspace/blackmoon-iso/lib-20270102/gen.py, reference.txt)
+// before the first Qasida run. Every case runs under BOTH
+// compilers (hosted + python), mirroring the 1 Jan batch.
+//
+// Converted from tests/test_percent_v1.py (127 Python lines, deleted):
+// the same demo, OK/FAIL cases, expected outputs, fmt
+// files, and assertions, run by the shared Qasida
+// harness (forge_lang/tools_qasida/migtest_harness.fg)
+// under both compilers. Run with
+// `qasida test --timeout 3600 tests/test_percent_v1.fg`, through the
+// selective runner, or directly as a program.
+
+import "forge_lang/tools_qasida/migtest_harness.fg";
+
+fn test_percent_v1() -> bool {
+    return mt_run(
+        "percent", "examples/percent_demo.fg",
+        "a%20b%26c\n"
+            + "a b&c\n"
+            + "~ok-1.txt\n"
+            + "false\n"
+            + "A~\n",
+        [
+        "encode path",
+        "decode lower hex",
+        "valid plain"
+    ],
+        [
+        "import \"percent.fg\";\n"
+            + "fn main() {\n"
+            + "  println(percent_encode(\"x/y?z\"));\n"
+            + "}\n",
+        "import \"percent.fg\";\n"
+            + "fn main() {\n"
+            + "  println(percent_decode(\"%2f\"));\n"
+            + "}\n",
+        "import \"percent.fg\";\n"
+            + "fn main() {\n"
+            + "  println(percent_valid(\"abc\"));\n"
+            + "}\n"
+    ],
+        [
+        "x%2Fy%3Fz\n",
+        "/\n",
+        "true\n"
+    ],
+        [
+        "decode short",
+        "decode bad hex",
+        "decode non printable"
+    ],
+        [
+        "import \"percent.fg\";\n"
+            + "fn main() {\n"
+            + "  println(percent_decode(\"%2\"));\n"
+            + "}\n",
+        "import \"percent.fg\";\n"
+            + "fn main() {\n"
+            + "  println(percent_decode(\"%zz\"));\n"
+            + "}\n",
+        "import \"percent.fg\";\n"
+            + "fn main() {\n"
+            + "  println(percent_decode(\"%0A\"));\n"
+            + "}\n"
+    ],
+        [
+        "forge_lang/stdlib/percent.fg",
+        "examples/percent_demo.fg"
+    ]);
+}
+
+fn main() -> int {
+    if test_percent_v1() { return 0; }
+    return 1;
+}
