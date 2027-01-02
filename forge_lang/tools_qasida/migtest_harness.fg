@@ -8725,11 +8725,6 @@ fn mt_run_bespoke20(tag: str, mode: int, title: str, prog: str, expected: str, n
             + "    print('no error')\n"
             + "except ValueError:\n"
             + "    print('ValueError')\n"
-            + "from forge_lang.replay_token import make_token, parse_token, replay_cases\n"
-            + "tok = make_token(7, 535, 0, 1000, 1)\n"
-            + "print(tok)\n"
-            + "print(parse_token(tok)['minimal'])\n"
-            + "print(','.join(str(x) for x in replay_cases(7, 5, 0, 1000)))\n"
             + "from forge_lang.refine import check_refinements\n"
             + "src = '// type Month = int where self >= 1 && self <= 12\\nfn main() -> int { let m: Month = 13; let ok: Month = 6; return m; }\\n'\n"
             + "violations, decls = check_refinements(src)\n"
@@ -8755,16 +8750,19 @@ fn mt_run_bespoke20(tag: str, mode: int, title: str, prog: str, expected: str, n
         let _wsp2: bool = write_file(spec2, "{\"vars\": {\"inner\": false, \"outer\": false}, \"actions\": [{\"name\": \"open_inner\", \"guard\": \"not inner\", \"set\": {\"inner\": true}}, {\"name\": \"open_outer\", \"guard\": \"not outer\", \"set\": {\"outer\": true}}], \"invariant\": \"not (inner and outer)\"}");
         let rmc2: MtRes = mt_forge12(ctx, scrub, "", ["modelcheck", spec2], "", 0);
         ctx = mt_check18(ctx, 0, "modelcheck CLI exit 1 + path", "modelcheck CLI exit 1 + path", rmc2.rc == 1 && mt_contains(rmc2.out, "open_outer"), rmc2.out);
+        // Replay tokens are Qasida now (tools_qasida/replay.fg;
+        // forge_lang/replay_token.py deleted): shape, parse and
+        // deterministic cases are pinned through the CLI.
         let tok2: str = "qasida-replay:v1:seed=7:count=535:lo=0:hi=1000:minimal=1";
-        ctx = mt_check18(ctx, 0, "replay token shape", "replay token shape", vals2[4] == tok2, vals2[4]);
-        ctx = mt_check18(ctx, 0, "replay token parse", "replay token parse", vals2[5] == "1", vals2[5]);
-        ctx = mt_check18(ctx, 0, "replay cases deterministic", "replay cases deterministic", vals2[6] == "232,445,597,791,599", vals2[6]);
         let rmake2: MtRes = mt_forge12(ctx, scrub, "", ["replay", "--make", "7", "535", "0", "1000", "1"], "", 0);
-        ctx = mt_check18(ctx, 0, "replay CLI make", "replay CLI make", mt_trim(rmake2.out) == tok2, rmake2.out);
+        ctx = mt_check18(ctx, 0, "replay token shape", "replay token shape", mt_trim(rmake2.out) == tok2, rmake2.out);
         let rrun2: MtRes = mt_forge12(ctx, scrub, "", ["replay", tok2], "", 0);
+        ctx = mt_check18(ctx, 0, "replay token parse", "replay token parse", mt_contains(rrun2.out, "535 cases regenerated, minimal failing case = 1"), rrun2.out);
+        ctx = mt_check18(ctx, 0, "replay cases deterministic", "replay cases deterministic", mt_contains(rrun2.out, "cases: 232 445 597 791 599 "), rrun2.out);
+        ctx = mt_check18(ctx, 0, "replay CLI make", "replay CLI make", rmake2.rc == 0 && mt_trim(rmake2.out) == tok2, rmake2.out);
         ctx = mt_check18(ctx, 0, "replay CLI run", "replay CLI run", rrun2.rc == 0 && mt_contains(rrun2.out, "minimal failing case = 1"), rrun2.out);
-        ctx = mt_check18(ctx, 0, "refine decl found", "refine decl found", vals2[7] == "True", vals2[7]);
-        ctx = mt_check18(ctx, 0, "refine bad literal flagged", "refine bad literal flagged", vals2[8] == "1 True", vals2[8]);
+        ctx = mt_check18(ctx, 0, "refine decl found", "refine decl found", vals2[4] == "True", vals2[4]);
+        ctx = mt_check18(ctx, 0, "refine bad literal flagged", "refine bad literal flagged", vals2[5] == "1 True", vals2[5]);
         let ref2: str = scratch_abs + "/ref.fg";
         let _wref2: bool = write_file(ref2, extra);
         let rref2: MtRes = mt_forge12(ctx, scrub, " --python", ["check", "--refinements", ref2], "", 0);

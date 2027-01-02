@@ -1036,22 +1036,26 @@ def _cmd_modelcheck(args):
 
 
 def _cmd_replay(args):
-    from forge_lang.replay_token import make_token, parse_token, replay_cases
-    if args.make:
-        print(make_token(*args.make))
-        return 0
-    if not args.token:
-        print("qasida: replay needs a token or --make SEED COUNT LO HI MINIMAL",
-              file=sys.stderr)
+    # The implementation is Qasida (tools_qasida/replay.fg);
+    # this handler only forwards argv through the shared
+    # bootstrap launcher, as guide/lint/daemon do. The old
+    # forge_lang/replay_token.py is deleted (forge_lang
+    # Qasida migration slice 1).
+    from forge_lang.bootstrap_launcher import cached_binary, raise_stack
+    try:
+        binary = cached_binary("replay")
+    except OSError as e:
+        print(f"qasida replay: {e}", file=sys.stderr)
         return 1
-    fields = parse_token(args.token)
-    cases = replay_cases(fields["seed"], fields["count"],
-                         fields["lo"], fields["hi"])
-    print(f"replay: {fields['count']} cases regenerated, "
-          f"minimal failing case = {fields['minimal']}")
-    print("cases: " + " ".join(str(c) for c in cases[:20])
-          + (" ..." if len(cases) > 20 else ""))
-    return 0
+    if args.make:
+        cmd = [binary, "--make",
+               *[str(n) for n in args.make]]
+    elif args.token:
+        cmd = [binary, args.token]
+    else:
+        cmd = [binary]
+    raise_stack()
+    return subprocess.run(cmd, check=False).returncode
 
 
 _CMD_HANDLERS = {

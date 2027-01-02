@@ -1,0 +1,168 @@
+// Own test: Qasida replay implementation parity.
+//
+// forge_lang slice 1 of the forge_lang Qasida migration
+// (docs/FORGE_LANG_QASIDA_MIGRATION.md): the replay token
+// logic moved from forge_lang/replay_token.py (deleted) to
+// forge_lang/tools_qasida/replay.fg, behind the thin CLI
+// handler in forge_lang/cli.py. This test pins the exact
+// pre-migration CLI behaviour (stdout bytes, exit codes)
+// for make/run, negative seed and range, empty and
+// negative counts, extra/duplicate token fields, and the
+// one-line stderr form of the old ValueError paths. Every
+// expected value below was captured from the Python
+// implementation before deletion. Run from the repo root
+// with `qasida test tests/test_replay_qasida_v1.fg`, through
+// the selective runner, or directly as a program.
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut v: int = n;
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    return out;
+}
+
+struct Res {
+    rc: int;
+    out: str;
+    err: str;
+}
+
+fn run_replay(scratch: str, tag: str,
+              argv: str) -> Res {
+    let out_path: str = scratch + "/" + tag + ".out";
+    let err_path: str = scratch + "/" + tag + ".err";
+    let rc: int = run_command(
+        "python3 forge.py --python replay " + argv
+        + " > " + out_path + " 2> " + err_path);
+    return Res {
+        rc: rc,
+        out: read_file(out_path),
+        err: read_file(err_path)
+    };
+}
+
+fn check(name: str, cond: bool, detail: str) -> int {
+    if cond {
+        println("PASS " + name);
+        return 0;
+    }
+    println("FAIL " + name + ": " + detail);
+    return 1;
+}
+
+fn test_replay_qasida_v1() -> bool {
+    let scratch: str = "/tmp/qasida_replay_test_"
+        + itoa(clock_micros());
+    let _mk: int = run_command("mkdir -p " + scratch);
+    let mut fails: int = 0;
+    let tok: str = "qasida-replay:v1:seed=7:count=535"
+        + ":lo=0:hi=1000:minimal=1";
+
+    let r1: Res = run_replay(scratch, "make",
+        "--make 7 535 0 1000 1");
+    fails = fails + check("make exact token",
+        r1.rc == 0 && r1.out == tok + "\n", r1.out);
+
+    let r2: Res = run_replay(scratch, "run", tok);
+    fails = fails + check("run exact output",
+        r2.rc == 0 && r2.out
+            == "replay: 535 cases regenerated, "
+            + "minimal failing case = 1\n"
+            + "cases: 232 445 597 791 599 753 863 774 "
+            + "490 717 268 450 700 912 617 117 820 402 "
+            + "1 585 ...\n",
+        r2.out);
+
+    let r3: Res = run_replay(scratch, "neg",
+        "qasida-replay:v1:seed=-3:count=25:lo=-10"
+        + ":hi=10:minimal=-1");
+    fails = fails + check("negative seed and range",
+        r3.rc == 0 && r3.out
+            == "replay: 25 cases regenerated, "
+            + "minimal failing case = -1\n"
+            + "cases: 10 -9 4 0 8 5 -7 10 -2 9 2 -3 7 "
+            + "-1 -7 9 -3 -3 -9 -2 ...\n",
+        r3.out);
+
+    let r4: Res = run_replay(scratch, "rev",
+        "qasida-replay:v1:seed=7:count=5:lo=10:hi=0"
+        + ":minimal=4");
+    fails = fails + check("hi below lo (negative span)",
+        r4.rc == 0 && r4.out
+            == "replay: 5 cases regenerated, "
+            + "minimal failing case = 4\n"
+            + "cases: 4 8 7 6 7\n",
+        r4.out);
+
+    let r5: Res = run_replay(scratch, "zero",
+        "qasida-replay:v1:seed=7:count=0:lo=0:hi=1000"
+        + ":minimal=0");
+    fails = fails + check("zero count",
+        r5.rc == 0 && r5.out
+            == "replay: 0 cases regenerated, "
+            + "minimal failing case = 0\ncases: \n",
+        r5.out);
+
+    let r6: Res = run_replay(scratch, "extra",
+        tok + ":extra=9:minimal=2");
+    fails = fails + check("extra field, duplicate last wins",
+        r6.rc == 0 && starts_with(r6.out,
+            "replay: 535 cases regenerated, "
+            + "minimal failing case = 2\n"),
+        r6.out);
+
+    let r7: Res = run_replay(scratch, "bogus", "bogus");
+    fails = fails + check("bogus token one-line error",
+        r7.rc == 1 && r7.out == "" && r7.err
+            == "qasida: replay: not a replay token: "
+            + "'bogus'\n",
+        r7.err);
+
+    let r8: Res = run_replay(scratch, "missing",
+        "qasida-replay:v1:seed=7:count=5");
+    fails = fails + check("missing field error",
+        r8.rc == 1 && r8.err
+            == "qasida: replay: replay token missing "
+            + "lo\n",
+        r8.err);
+
+    let r9: Res = run_replay(scratch, "badint",
+        "qasida-replay:v1:seed=x:count=5:lo=0:hi=9"
+        + ":minimal=1");
+    fails = fails + check("invalid int error",
+        r9.rc == 1 && r9.err
+            == "qasida: replay: invalid literal for "
+            + "int() with base 10: 'x'\n",
+        r9.err);
+
+    let r10: Res = run_replay(scratch, "none", "");
+    fails = fails + check("no args usage error",
+        r10.rc == 1 && r10.err
+            == "qasida: replay needs a token or "
+            + "--make SEED COUNT LO HI MINIMAL\n",
+        r10.err);
+
+    fails = fails + check("python module deleted",
+        !file_exists("forge_lang/replay_token.py"),
+        "forge_lang/replay_token.py still exists");
+    fails = fails + check("qasida implementation present",
+        file_exists("forge_lang/tools_qasida/replay.fg"),
+        "forge_lang/tools_qasida/replay.fg missing");
+
+    let _rm: int = run_command("rm -rf " + scratch);
+    if fails == 0 {
+        println("test_replay_qasida_v1: all passed");
+        return true;
+    }
+    println("test_replay_qasida_v1: failures above");
+    return false;
+}
+
+fn main() -> int {
+    if test_replay_qasida_v1() { return 0; }
+    return 1;
+}

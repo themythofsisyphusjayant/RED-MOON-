@@ -1,8 +1,9 @@
 // Own test: Blood steals v2 (26 Dec 2026).
 //
 // Provide fakes (stdlib/provide.fg: MemFs/PvClock/PvStdio/PvEnv/
-// PvHttp), proptest replay tokens (forge_lang/replay_token.py +
-// `qasida replay`), finite model checking (forge_lang/modelcheck.py
+// PvHttp), proptest replay tokens
+// (forge_lang/tools_qasida/replay.fg + `qasida replay`),
+// finite model checking (forge_lang/modelcheck.py
 // + `qasida modelcheck`, shortest counterexample), refinement
 // types (forge_lang/refine.py + `check --refinements` literal scan
 // + stdlib/refine.fg runtime check). Checked existing first:

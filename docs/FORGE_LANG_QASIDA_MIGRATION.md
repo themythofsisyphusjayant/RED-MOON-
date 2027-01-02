@@ -1,0 +1,217 @@
+# forge_lang compiler modules: Qasida migration
+
+The `tools/` scripts and the `tests/test_*.py` files are
+migrated (see TOOLS_QASIDA_MIGRATION.md and
+TEST_FILES_QASIDA_MIGRATION.md). This document tracks the
+next stage: the Python compiler package itself,
+`forge_lang/*.py`, module by module, behind hosted parity,
+until Python is a thin launcher plus the reference oracle.
+Deleting the oracle itself is a separate decision and is
+not part of any slice here.
+
+Rules for every slice:
+
+- One genuinely leaf module at a time. A module is a leaf
+  when nothing in the compiler core imports it — in
+  practice, CLI-only tool modules whose only importer is
+  `forge_lang/cli.py` (or nothing).
+- The Qasida implementation becomes the source of truth
+  (`forge_lang/tools_qasida/<name>.fg`, built and cached
+  via `forge_lang/bootstrap_launcher.py`, exactly as
+  guide/lint/daemon/pkg/user-tests/selective do), the
+  Python original is deleted in the same slice, and the
+  CLI surface (argv, stdout bytes, exit codes) is pinned
+  by an own falsifiable `.fg` test captured from the
+  pre-migration behaviour.
+- The Python compiler keeps working for the `--python`
+  path. Compiler-core modules (checker, codegen, parser,
+  and the type/feature helpers they import) are not
+  deleted piecemeal: their hosted mirrors already exist
+  (`examples/selfhost_*.fg`), and removing the Python
+  copies is the oracle decision, not a leaf slice.
+  Inlining a core helper into its Python callers would
+  move Python lines, not remove them, so it does not
+  count as migration.
+- Error paths that used to raise a Python traceback
+  become one-line stderr plus exit 1 (the tools/
+  migration precedent); success and usage output stays
+  byte-identical.
+
+## Audit (2 Jan 2027, main 8662a179)
+
+79 modules, 56,036 Python lines in `forge_lang/*.py`.
+Seven modules are already thin launchers for Qasida
+implementations (guide, lint, daemon, pkg, user_tests,
+selective_tests, registry_server; 625 lines total), and
+four are dispatch/bootstrap infrastructure that stays
+Python by design (`__init__`, `bootstrap_launcher`,
+`launcher`, `dispatch`). The compiler core and its
+helpers are the bulk. The migratable leaves are the
+CLI-only tool modules.
+
+| module | lines | class | hosted / Qasida equivalent | imported by (forge_lang) |
+| --- | ---: | --- | --- | --- |
+| `__init__.py` | 4 | infra (thin exception) | — | - |
+| `drops.py` | 19 | compiler core/helper | __drop handling in selfhost_check/codegen | codegen_rv, codegen_wasm |
+| `traits.py` | 26 | compiler core/helper | mangle inlined in selfhost_check/codegen | checker, codegen, codegen_expr, fixedints, infer, never, ... |
+| `guide.py` | 29 | launcher (done) | tools_qasida/guide.fg | cli |
+| `moves.py` | 29 | compiler core/helper | — | codegen_rv, codegen_wasm |
+| `pins.py` | 29 | compiler core/helper | — | codegen_rv, codegen_wasm |
+| `weaks.py` | 31 | compiler core/helper | weak_found scan in selfhost_codegen.fg | codegen |
+| `mmaps.py` | 33 | compiler core/helper | — | codegen_rv, codegen_wasm |
+| `defers.py` | 34 | compiler core/helper | — | codegen_rv, codegen_wasm |
+| `lint.py` | 40 | launcher (done) | tools_qasida/lint.fg | cli |
+| `allocfail.py` | 41 | compiler core/helper | — | codegen_rv, codegen_wasm |
+| `replay_token.py` | 41 | cli leaf — DELETED slice 1 | tools_qasida/replay.fg (slice 1) | cli |
+| `daemon.py` | 45 | launcher (done) | tools_qasida/daemon.fg | cli |
+| `capdiff.py` | 70 | cli leaf | — | cli |
+| `embedding.py` | 79 | compiler core/helper | — | checker |
+| `ranges.py` | 88 | compiler core/helper | — | codegen_rv, codegen_wasm |
+| `seal.py` | 88 | cli leaf | — | cli |
+| `user_tests.py` | 89 | launcher (done) | tools_qasida/user_tests.fg | cli |
+| `modelcheck.py` | 97 | cli leaf | — | cli |
+| `never.py` | 102 | compiler core/helper | — | codegen_rv, codegen_wasm |
+| `selective_tests.py` | 102 | launcher (done) | tools_qasida/selective.fg | cli |
+| `launcher.py` | 103 | infra (thin exception) | — | - |
+| `opaques.py` | 118 | compiler core/helper | — | checker, checker_call, codegen, codegen_expr, codegen_rv,... |
+| `repl.py` | 132 | cli leaf | — | cli |
+| `unions.py` | 133 | compiler core/helper | — | checker, checker_stmt, codegen, codegen_expr, codegen_rv,... |
+| `signatures.py` | 145 | cli leaf | — | cli |
+| `pkg.py` | 149 | launcher (done) | tools_qasida/pkg.fg | cli |
+| `constfold.py` | 161 | compiler core/helper | — | compiler |
+| `fixedints.py` | 163 | compiler core/helper | — | checker, codegen, codegen_expr, codegen_rv, codegen_wasm,... |
+| `graph.py` | 168 | cli leaf | — | cache, cli |
+| `registry_server.py` | 171 | launcher (done) | tools_qasida/registry_server.fg | - |
+| `cache.py` | 172 | cli leaf | — | def_store, lsp, mcp_server |
+| `sizedarrays.py` | 178 | compiler core/helper | — | checker, checker_call, checker_common, checker_stmt, code... |
+| `releasekit.py` | 181 | cli leaf | — | cli |
+| `tuples.py` | 192 | compiler core/helper | — | checker, checker_call, codegen, codegen_expr, codegen_rv,... |
+| `sandbox.py` | 210 | cli leaf | — | cli, compiler |
+| `wit_component.py` | 217 | cli leaf | — | - |
+| `bootstrap_launcher.py` | 219 | infra (thin exception) | — | daemon, guide, lint, pkg, registry_server, selective_test... |
+| `readonly.py` | 228 | compiler core/helper | — | checker, checker_call, checker_common, checker_stmt, code... |
+| `stackusage.py` | 228 | cli leaf | — | cli |
+| `generics.py` | 232 | compiler core/helper | — | checker, checker_call, checker_stmt, codegen, fntypes, ge... |
+| `assurance.py` | 237 | compiler core/helper | — | checker |
+| `errors.py` | 267 | compiler core/helper | — | assurance, cache, checker, checker_call, checker_stmt, cl... |
+| `checker_common.py` | 277 | compiler core/helper | in selfhost_check.fg | checker, checker_call, checker_stmt |
+| `mcp_server.py` | 294 | cli leaf | — | cli |
+| `docgen.py` | 301 | cli leaf | — | cli, graph, lsp, mcp_server |
+| `lexer.py` | 308 | compiler core/helper | examples/selfhost_lex.fg | diagnostics, docgen, expand, lsp, parser, pretty, verify |
+| `verify.py` | 342 | cli leaf | — | cli |
+| `refine.py` | 345 | compiler core/helper | — | checker, cli |
+| `untrusted.py` | 349 | cli leaf | — | cli |
+| `wit.py` | 362 | cli leaf | — | compiler, wit_component |
+| `dispatch.py` | 409 | infra (thin exception) | — | launcher |
+| `fat_strings.py` | 410 | cli leaf | — | cli |
+| `smt.py` | 544 | compiler core/helper | — | verify |
+| `pretty.py` | 547 | compiler core/helper | — | cli, contracts, diagnostics, docgen, graph, lsp, mcp_serv... |
+| `compiler.py` | 600 | compiler core/helper | — | cache, capdiff, cli, def_store, diagnostics, fat_strings,... |
+| `def_store.py` | 619 | cli leaf | — | cli |
+| `infer.py` | 668 | compiler core/helper | examples/selfhost_infer.fg | compiler, fat_strings |
+| `fntypes.py` | 675 | compiler core/helper | — | checker, checker_call, checker_stmt, codegen, codegen_exp... |
+| `lsp.py` | 911 | other | — | cli, mcp_server |
+| `diagnostics.py` | 1002 | compiler core/helper | — | cli, dispatch, lsp |
+| `needs.py` | 1018 | compiler core/helper | — | checker |
+| `ast_nodes.py` | 1048 | compiler core/helper | — | allocfail, assurance, checker, checker_call, checker_stmt... |
+| `codegen_cuda.py` | 1061 | compiler core/helper | — | compiler |
+| `cli.py` | 1094 | compiler core/helper | examples/selfhost_cli.fg (core commands) | bootstrap_launcher, launcher |
+| `codegen_wasm.py` | 1156 | compiler core/helper | — | compiler |
+| `checker_stmt.py` | 1221 | compiler core/helper | in selfhost_check.fg | checker |
+| `checker_call.py` | 1573 | compiler core/helper | in selfhost_check.fg | checker |
+| `effects.py` | 1609 | compiler core/helper | — | assurance, capdiff, checker, graph |
+| `contracts.py` | 1819 | compiler core/helper | — | checker, codegen, codegen_expr, codegen_stmt, effects, ve... |
+| `codegen_stmt.py` | 1831 | compiler core/helper | in selfhost_codegen.fg | codegen, codegen_expr |
+| `generators.py` | 1868 | compiler core/helper | — | checker |
+| `codegen_expr.py` | 2178 | compiler core/helper | in selfhost_codegen.fg | codegen |
+| `codegen_rv.py` | 2672 | compiler core/helper | — | compiler |
+| `parser.py` | 3141 | compiler core/helper | examples/selfhost_parse.fg | compiler, diagnostics, docgen, lsp, pretty, signatures |
+| `loopproof.py` | 3556 | compiler core/helper | examples/selfhost_loopproof.fg | codegen |
+| `codegen.py` | 4066 | compiler core/helper | examples/selfhost_codegen.fg | compiler |
+| `expand.py` | 4125 | compiler core/helper | examples/selfhost_expand.fg | diagnostics, parser, pretty |
+| `checker.py` | 6917 | compiler core/helper | examples/selfhost_check.fg | cache, capdiff, compiler, def_store, diagnostics, fat_str... |
+
+## Slice 1: replay_token.py deleted (41 lines)
+
+`forge_lang/replay_token.py` was the smallest genuine
+leaf: no compiler imports, one consumer
+(`cli.py` `_cmd_replay`), and its behaviour already
+mirrored in Qasida — `tools_qasida/user_tests.fg` carries
+`make_token`/`parse_token` for the `qasida test --replay`
+consumer, with the same LCG as `stdlib/proptest.fg`.
+
+- New `forge_lang/tools_qasida/replay.fg` is the
+  implementation behind `qasida replay` (token make/parse,
+  deterministic case regeneration, output shaping).
+- `_cmd_replay` in `forge_lang/cli.py` only forwards argv
+  through the shared bootstrap launcher.
+- `forge_lang/replay_token.py` is deleted. Net Python:
+  33 fewer lines (41 deleted, 4 added in cli.py, 4 in
+  dispatch.py comments).
+- `tests/test_replay_qasida_v1.fg` pins the exact
+  pre-migration behaviour: make/run stdout bytes,
+  negative seed and range, hi below lo, zero count,
+  extra/duplicate token fields, and the error paths.
+  The shared harness's blood-steals case now pins replay
+  shape/parse/cases through the CLI instead of importing
+  the deleted module.
+- Limits: a malformed token now prints one line
+  (`qasida: replay: not a replay token: '...'`) and
+  exits 1 instead of a Python traceback; integer fields
+  use the strict sign-plus-digits shape user_tests.fg
+  already enforced (Python's `int()` also accepted
+  underscores); only the 20 shown cases are generated
+  (the Python original generated all `count` and printed
+  the first 20 — same output, no huge list); an empty
+  range (`hi = lo - 1`) is a named error instead of a
+  ZeroDivisionError traceback. First `qasida replay` run
+  builds and caches the Qasida program, like guide/lint.
+
+## Next candidates, with blockers
+
+In leaf order (CLI-only importers, smallest first):
+
+- `seal.py` (88): SHA-256 seal, HMAC signing, ELF W^X
+  audit. Portable — stdlib sha256 exists in Qasida;
+  needs byte-exact `.seal`/`.sig` formats and ELF
+  program-header parsing for 32/64-bit, both endians.
+  Next slice candidate.
+- `modelcheck.py` (97): JSON spec plus a Python-like
+  guard/invariant expression evaluator (AST whitelist).
+  Needs a JSON parser and an expression parser/evaluator
+  in Qasida; no hosted mirror. Portable, larger.
+- `capdiff.py` (70): not a leaf in substance — it imports
+  checker/compiler/effects to compute capability sets.
+  Migrates only with a hosted graph/capability surface.
+- `signatures.py` (145): imports parser/pretty to scan
+  stdlib declarations. Needs the hosted declaration scan
+  (gen_specs.fg already scans declarations in Qasida;
+  reuse that shape).
+- `repl.py` (132), `stackusage.py` (228),
+  `untrusted.py` (349), `fat_strings.py` (410),
+  `def_store.py` (619), `verify.py` (342),
+  `mcp_server.py` (294), `docgen.py` (301),
+  `graph.py` (168), `cache.py` (172),
+  `sandbox.py` (210): each drives the Python compiler
+  in-process (compile/check/graph per request), so each
+  needs a hosted-compiler subprocess protocol first —
+  the daemon's cold-check delegation is the precedent.
+- `releasekit.py` (181): CLI-only and import-free, but
+  the harness pins its Python API directly
+  (explain/fixpoint_compare/sign/verify_signed); migrate
+  with the harness case moved to CLI checks, as slice 1
+  did for replay.
+- `wit.py` (362) / `wit_component.py` (217): WIT parsing
+  and component encoding behind `--wit` builds; portable
+  as a tool program once the build path forwards to it.
+- Compiler core and helpers (checker, codegen, parser,
+  expand, infer, loopproof, lexer, pretty, diagnostics,
+  effects, contracts, generators, and the small
+  type/feature helpers drops/moves/pins/weaks/mmaps/
+  defers/allocfail/ranges/never/traits/opaques/unions/
+  tuples/fixedints/sizedarrays/readonly/generics/
+  fntypes/embedding/constfold): hosted mirrors exist
+  for the large passes; the small helpers are imported
+  by the Python core, so deleting them without deleting
+  the oracle would only inline Python into Python. They
+  leave with the oracle decision.

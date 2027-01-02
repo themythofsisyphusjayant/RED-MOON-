@@ -1,0 +1,242 @@
+// qasida replay: proptest replay tokens, in Qasida.
+//
+// This program is the implementation behind `qasida replay`.
+// It replaces forge_lang/replay_token.py (deleted in the
+// forge_lang Qasida migration, slice 1; see
+// docs/FORGE_LANG_QASIDA_MIGRATION.md). The Python side is
+// only the CLI handler in forge_lang/cli.py forwarding argv
+// through the shared bootstrap launcher, exactly as
+// guide/lint/daemon do. Token shape and case generation
+// match tools_qasida/user_tests.fg (make_token/parse_token,
+// the --replay consumer) and the deleted Python module:
+// the same LCG as proptest.fg (1103515245/12345 modulo
+// 2147483647), so a token printed by a failing property
+// run regenerates the identical case list.
+//
+// Internal argv (from the CLI handler, unchanged surface):
+//   replay --make SEED COUNT LO HI MINIMAL
+//   replay qasida-replay:v1:seed=..:count=..:lo=..:hi=..:minimal=..
+
+fn itoa(n: int) -> str {
+    if n == 0 { return "0"; }
+    let mut v: int = n;
+    let mut neg: bool = false;
+    if v < 0 { neg = true; v = 0 - v; }
+    let mut out: str = "";
+    while v > 0 {
+        out = substr("0123456789", v % 10, 1) + out;
+        v = v / 10;
+    }
+    if neg { out = "-" + out; }
+    return out;
+}
+
+fn is_digit(c: str) -> bool {
+    return c >= "0" && c <= "9";
+}
+
+fn trim_ws(s: str) -> str {
+    let mut a: int = 0;
+    let mut b: int = len(s);
+    while a < b {
+        let c: str = s[a];
+        if c == " " || c == "\t" || c == "\n" || c == "\r" {
+            a = a + 1;
+        } else { break; }
+    }
+    while b > a {
+        let c2: str = s[b - 1];
+        if c2 == " " || c2 == "\t" || c2 == "\n" || c2 == "\r" {
+            b = b - 1;
+        } else { break; }
+    }
+    return substr(s, a, b - a);
+}
+
+fn find_sub(s: str, sub: str) -> int {
+    let mut i: int = 0;
+    while i + len(sub) <= len(s) {
+        if substr(s, i, len(sub)) == sub { return i; }
+        i = i + 1;
+    }
+    return -1;
+}
+
+// [ok, value]; Python int() shape: optional sign, digits.
+fn parse_int_strict(s: str) -> [int] {
+    let t: str = trim_ws(s);
+    if t == "" { return [0, 0]; }
+    let mut i: int = 0;
+    let mut neg: bool = false;
+    if t[0] == "-" { neg = true; i = 1; }
+    else if t[0] == "+" { i = 1; }
+    if i >= len(t) { return [0, 0]; }
+    let mut v: int = 0;
+    while i < len(t) {
+        if !is_digit(t[i]) { return [0, 0]; }
+        v = v * 10 + parse_int(t[i]);
+        i = i + 1;
+    }
+    if neg { v = 0 - v; }
+    return [1, v];
+}
+
+fn make_token(seed: int, count: int, lo: int, hi: int,
+              minimal: int) -> str {
+    return "qasida-replay:v1:seed=" + itoa(seed)
+        + ":count=" + itoa(count) + ":lo=" + itoa(lo)
+        + ":hi=" + itoa(hi) + ":minimal=" + itoa(minimal);
+}
+
+struct Token {
+    ok: bool;
+    err: str;
+    seed: int;
+    count: int;
+    lo: int;
+    hi: int;
+    minimal: int;
+}
+
+fn has_str(xs: [str], s: str) -> bool {
+    let mut i: int = 0;
+    while i < len(xs) {
+        if xs[i] == s { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn parse_token(raw: str) -> Token {
+    let token: str = trim_ws(raw);
+    let mut out: Token = Token {
+        ok: false, err: "", seed: 0, count: 0, lo: 0,
+        hi: 0, minimal: 0
+    };
+    let prefix: str = "qasida-replay:v1:";
+    if !starts_with(token, prefix) {
+        out.err = "not a replay token: '" + token + "'";
+        return out;
+    }
+    let rest: str = substr(token, len(prefix),
+                           len(token) - len(prefix));
+    let parts: [str] = split(rest, ":");
+    let mut seen: [str] = [];
+    let mut i: int = 0;
+    while i < len(parts) {
+        let eq: int = find_sub(parts[i], "=");
+        let mut name: str = parts[i];
+        let mut value: str = "";
+        if eq >= 0 {
+            name = substr(parts[i], 0, eq);
+            value = substr(parts[i], eq + 1,
+                           len(parts[i]) - eq - 1);
+        }
+        let parsed: [int] = parse_int_strict(value);
+        if parsed[0] == 0 {
+            out.err = "invalid literal for int() with "
+                + "base 10: '" + value + "'";
+            return out;
+        }
+        push(seen, name);
+        if name == "seed" { out.seed = parsed[1]; }
+        else if name == "count" { out.count = parsed[1]; }
+        else if name == "lo" { out.lo = parsed[1]; }
+        else if name == "hi" { out.hi = parsed[1]; }
+        else if name == "minimal" {
+            out.minimal = parsed[1];
+        }
+        i = i + 1;
+    }
+    let required: [str] = ["seed", "count", "lo", "hi",
+                           "minimal"];
+    let mut ri: int = 0;
+    while ri < len(required) {
+        if !has_str(seen, required[ri]) {
+            out.err = "replay token missing "
+                + required[ri];
+            return out;
+        }
+        ri = ri + 1;
+    }
+    out.ok = true;
+    return out;
+}
+
+// First `shown` cases of the regenerated list. The Python
+// original generated all `count` cases and printed the
+// first 20; generating only the shown prefix keeps the
+// output identical without materialising a huge list.
+// Python's % is floored, so a negative seed (or a
+// negative span when hi < lo) is normalised to the same
+// result here; the LCG state stays in [0, 2147483647),
+// so 1103515245 * state cannot overflow int64.
+fn cases_line(seed: int, count: int, lo: int,
+              hi: int) -> str {
+    let span: int = hi - lo + 1;
+    let mut shown: int = count;
+    if shown > 20 { shown = 20; }
+    if shown < 0 { shown = 0; }
+    let mut s: int = seed % 2147483647;
+    if s < 0 { s = s + 2147483647; }
+    let mut out: str = "cases: ";
+    let mut i: int = 0;
+    while i < shown {
+        s = (1103515245 * s + 12345) % 2147483647;
+        let mut r: int = 0;
+        if span > 0 {
+            r = s % span;
+        } else if span < 0 {
+            r = s % (0 - span);
+            if r != 0 { r = r + span; }
+        }
+        if i > 0 { out = out + " "; }
+        out = out + itoa(lo + r);
+        i = i + 1;
+    }
+    if count > 20 { out = out + " ..."; }
+    return out;
+}
+
+fn main() -> int {
+    let argv: [str] = args();
+    if len(argv) == 6 && argv[0] == "--make" {
+        let mut nums: [int] = [];
+        let mut i: int = 1;
+        while i < 6 {
+            let parsed: [int] = parse_int_strict(argv[i]);
+            if parsed[0] == 0 {
+                eprintln("qasida: replay: invalid literal "
+                    + "for int() with base 10: '"
+                    + argv[i] + "'");
+                return 1;
+            }
+            push(nums, parsed[1]);
+            i = i + 1;
+        }
+        println(make_token(nums[0], nums[1], nums[2],
+                           nums[3], nums[4]));
+        return 0;
+    }
+    if len(argv) != 1 {
+        eprintln("qasida: replay needs a token or "
+            + "--make SEED COUNT LO HI MINIMAL");
+        return 1;
+    }
+    let fields: Token = parse_token(argv[0]);
+    if !fields.ok {
+        eprintln("qasida: replay: " + fields.err);
+        return 1;
+    }
+    if fields.hi - fields.lo + 1 == 0 {
+        eprintln("qasida: replay: empty range "
+            + "(hi = lo - 1)");
+        return 1;
+    }
+    println("replay: " + itoa(fields.count)
+        + " cases regenerated, minimal failing case = "
+        + itoa(fields.minimal));
+    println(cases_line(fields.seed, fields.count,
+                       fields.lo, fields.hi));
+    return 0;
+}

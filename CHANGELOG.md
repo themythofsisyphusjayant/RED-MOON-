@@ -8,6 +8,20 @@ without a major version bump (see docs/STABILITY.md).
 
 ## Unreleased
 
+- forge_lang Qasida migration slice 1: replay tokens are
+  Qasida. `forge_lang/replay_token.py` (41 lines) is
+  deleted; `forge_lang/tools_qasida/replay.fg` is the
+  implementation behind `qasida replay`, forwarded by the
+  thin CLI handler through the shared bootstrap launcher
+  (guide/lint/daemon pattern). Audit of all 79
+  `forge_lang/*.py` modules (56,036 lines) and the leaf
+  order with blockers: docs/FORGE_LANG_QASIDA_MIGRATION.md.
+  Own test `tests/test_replay_qasida_v1.fg` pins the exact
+  pre-migration make/run output, negative seed/range,
+  empty count, extra/duplicate fields, and error paths
+  (malformed tokens now print one stderr line and exit 1
+  instead of a traceback).
+
 - Gate fix L: raw-thread runtime contract. The perf slice's
   single-thread fast path made counters, array/closure
   refcounts, split-arena live counts and the weak-live
